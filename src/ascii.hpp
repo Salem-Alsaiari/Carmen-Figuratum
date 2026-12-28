@@ -49,26 +49,26 @@ struct Art {
 };
 
 // Bright spots get characters with more ink, dark spots less. The ramp lists them from least to most.
-inline std::string ascii_text(const Grid& grid, const std::string& ramp) {
-    int lo = 255, hi = 0;
+// stretch raises the contrast so every picture uses the whole ramp.
+inline std::string ascii_text(const Grid& grid, const std::string& ramp, bool stretch = true) {
+    int lo = stretch ? 255 : 0, hi = stretch ? 0 : 255;
     for (const Cell& c : grid.cells) {
         lo = std::min(lo, brightness(c));
         hi = std::max(hi, brightness(c));
     }
     std::string out;
-    // Stretch the contrast so every picture uses the whole ramp.
     for (const Cell& c : grid.cells) out += ramp[(brightness(c) - lo) * (ramp.size() - 1) / std::max(1, hi - lo)];
     return out;
 }
 
 // Repeats the words across the picture, or uses ASCII if there are none.
-inline Art make_art(const Grid& grid, const std::string& words, bool white, const std::string& ramp) {
+inline Art make_art(const Grid& grid, const std::string& words, bool white, const std::string& ramp, bool stretch = true) {
     Art art{grid.cols, grid.rows, "", grid.cells};
     if (!words.empty()) {
         const std::string repeated = words + ' ';
         for (size_t i = 0; i < grid.cells.size(); ++i) art.text += repeated[i % repeated.size()];
     } else if (white) {
-        art.text = ascii_text(grid, ramp);
+        art.text = ascii_text(grid, ramp, stretch);
         art.colors.assign(grid.cells.size(), {255, 255, 255});
     } else {
         // The character shows how bright a spot is, so its colour is turned up to full.
@@ -80,7 +80,7 @@ inline Art make_art(const Grid& grid, const std::string& words, bool white, cons
             light.cells[i] = {top, top, top};
             if (top > 0) art.colors[i] = {c.r * 255 / top, c.g * 255 / top, c.b * 255 / top};
         }
-        art.text = ascii_text(light, ramp);
+        art.text = ascii_text(light, ramp, stretch);
     }
     return art;
 }

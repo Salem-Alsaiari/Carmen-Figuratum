@@ -1,5 +1,5 @@
-// Usage: carmen <image> <output> [columns] [words] [white]
-// The output is a file ending in .png or .svg, or the word terminal.
+// Usage: carmen <image or video> <output> [columns] [words] [white]
+// The output is a file ending in .png or .svg, or the word terminal. For a video it ends in .mp4.
 // Use "" to skip columns or words. "white" makes plain ASCII without colours.
 #include <cstdlib>
 #include <fstream>
@@ -15,6 +15,7 @@
 #include "decode.hpp"
 #include "draw.hpp"
 #include "png_write.hpp"
+#include "video.hpp"
 
 // Gets the terminal ready for colours and returns how many letters fit on a line.
 int prepare_terminal() {
@@ -32,16 +33,16 @@ int prepare_terminal() {
 
 int main(int argc, char** argv) {
     if (argc < 3 || argc > 6 || (argc == 6 && std::string(argv[5]) != "white")) {
-        std::cerr << "Usage: carmen <image> <output> [columns] [words] [white]\n";
+        std::cerr << "Usage: carmen <image or video> <output> [columns] [words] [white]\n";
         return 1;
     }
     const std::string output = argv[2], type = output.substr(output.size() - std::min<size_t>(4, output.size()));
-    const bool terminal = output == "terminal", png = type == ".png";
-    if (!terminal && !png && type != ".svg") {
-        std::cerr << "The output must end in .png or .svg, or be the word terminal.\n";
+    const bool terminal = output == "terminal", png = type == ".png", video = type == ".mp4";
+    if (!terminal && !png && !video && type != ".svg") {
+        std::cerr << "The output must end in .png, .svg or .mp4, or be the word terminal.\n";
         return 1;
     }
-    const int fitting = terminal ? prepare_terminal() : 300;
+    const int fitting = terminal ? prepare_terminal() : video ? 150 : 300;
     const int cols = argc > 3 && *argv[3] ? std::atoi(argv[3]) : fitting;
     if (cols < 1 || cols > 1000) {
         std::cerr << "Columns must be a number from 1 to 1000.\n";
@@ -62,6 +63,11 @@ int main(int argc, char** argv) {
         return 1;
     }
     try {
+        if (video) {
+            const int frames = make_video(argv[1], output, cols, words, argc == 6);
+            std::cout << "Saved " << output << " (" << frames << " frames)\n";
+            return 0;
+        }
         const Image img = decode_image(Bytes((std::istreambuf_iterator<char>(file)), {}));
         // Terminals draw each line about 2 letters tall. Our own pictures use 1.5, which leaves smaller gaps.
         const Grid grid = sample(img.rgba.data(), img.w, img.h, cols, terminal ? 2 : 1.5);
