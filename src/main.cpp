@@ -1,0 +1,90 @@
+// Usage: carmen <image> <output> [columns] [words] [white]
+// The output is a file ending in .png or .svg, or the word terminal.
+// Use "" to skip columns or words. "white" makes plain ASCII without colours.
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include "decode.hpp"
+#include "draw.hpp"
+#include "png_write.hpp"
+
+// Gets the terminal ready for colours and returns how many letters fit on a line.
+int prepare_terminal() {
+#ifdef _WIN32
+    const HANDLE console = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD mode;
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (GetConsoleMode(console, &mode) && GetConsoleScreenBufferInfo(console, &info)) {
+        SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        return std::max(1, std::min(1000, info.srWindow.Right - info.srWindow.Left));
+    }
+#endif
+    return 80;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 3 || argc > 6 || (argc == 6 && std::string(argv[5]) != "white")) {
+        std::cerr << "Usage: carmen <image> <output> [columns] [words] [white]\n";
+        return 1;
+    }
+    const std::string output = argv[2], type = output.substr(output.size() - std::min<size_t>(4, output.size()));
+    const bool terminal = output == "terminal", png = type == ".png";
+    if (!terminal && !png && type != ".svg") {
+        std::cerr << "The output must end in .png or .svg, or be the word terminal.\n";
+        return 1;
+    }
+    const int fitting = terminal ? prepare_terminal() : 300;
+    const int cols = argc > 3 && *argv[3] ? std::atoi(argv[3]) : fitting;
+    if (cols < 1 || cols > 1000) {
+        std::cerr << "Columns must be a number from 1 to 1000.\n";
+        return 1;
+    }
+    const std::string words = argc > 4 ? argv[4] : "";
+    for (const unsigned char ch : words) {
+        // shortcut: English letters and symbols only, handle UTF-8 when the web page takes the words
+        if (ch < 32 || ch > 126) {
+            std::cerr << "Words can only use English letters, numbers and symbols for now.\n";
+            return 1;
+        }
+    }
+
+    std::ifstream file(argv[1], std::ios::binary);
+    if (!file) {
+        std::cerr << "Can't find or open " << argv[1] << '\n';
+        return 1;
+    }
+    try {
+        const Image img = decode_image(Bytes((std::istreambuf_iterator<char>(file)), {}));
+        // Terminals draw each line about 2 letters tall. Our own pictures use 1.5, which leaves smaller gaps.
+        const Grid grid = sample(img.rgba.data(), img.w, img.h, cols, terminal ? 2 : 1.5);
+        const Art art = make_art(grid, words, argc == 6, png ? picture_ramp : font_ramp);
+        if (terminal) {
+            std::cout << draw_terminal(art);
+            return 0;
+        }
+        std::ofstream out(output, std::ios::binary);
+        if (png) {
+            const Bytes data = png::encode(draw_picture(art));
+            out.write(reinterpret_cast<const char*>(data.data()), data.size());
+        } else {
+            out << draw_svg(art);
+        }
+        out.close();
+        if (!out) {
+            std::cerr << "Can't write " << output << '\n';
+            return 1;
+        }
+        std::cout << "Saved " << output << " (" << art.cols << " x " << art.rows << " characters)\n";
+    } catch (const std::exception& e) {
+        std::cerr << "Can't use " << argv[1] << ": " << e.what() << '\n';
+        return 1;
+    }
+}
