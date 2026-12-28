@@ -5,7 +5,21 @@ ifeq ($(OS),Windows_NT)
 EXE      := .exe
 # Without this, Windows can load another program's C++ library and crash
 LDFLAGS  += -static
+OPEN     := explorer
+RESULT    = build\picture.$(OUT)
+else
+OPEN     := $(if $(filter Darwin,$(shell uname)),open,xdg-open)
+RESULT    = build/picture.$(OUT)
 endif
+
+# Change these when running, like: make run IMAGE="my photo.jpg" COLS=200 WORDS="carmen figuratum"
+# OUT is png, svg or terminal. COLOR=no makes plain white ASCII.
+# Without COLS it uses 300, or as many as fit in the terminal.
+OUT      ?= png
+IMAGE    ?= tests/images/Tsunami_by_hokusai_19th_century.jpg
+COLS     ?=
+WORDS    ?=
+COLOR    ?= yes
 
 # Premade image reader that the test compares ours with. A fixed version, so it can't change by surprise.
 STB_URL  := https://raw.githubusercontent.com/nothings/stb/1da9ade1e66195252114f5da497f244704a6c58d/stb_image.h
@@ -13,11 +27,22 @@ STB_URL  := https://raw.githubusercontent.com/nothings/stb/1da9ade1e66195252114f
 HEADERS  := $(wildcard src/*.hpp)
 TESTS    := $(patsubst tests/%.cpp,build/test_%$(EXE),$(wildcard tests/*.cpp))
 
-.PHONY: test clean
+.PHONY: test run clean
 .DELETE_ON_ERROR:
 
 test: $(TESTS)
 	@for t in $(TESTS); do echo "== $$t"; ./$$t || exit 1; done
+
+run: build/carmen$(EXE)
+	@./$< "$(IMAGE)" $(if $(filter terminal,$(OUT)),terminal,'$(RESULT)') "$(COLS)" "$(WORDS)" $(if $(filter no,$(COLOR)),white)
+ifneq ($(OUT),terminal)
+# Explorer reports an error even when the file opens, so its result is ignored
+	@$(OPEN) '$(RESULT)' || true
+endif
+
+build/carmen$(EXE): src/main.cpp $(HEADERS)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $< -o $@ $(LDFLAGS)
 
 build/test_%$(EXE): tests/%.cpp $(HEADERS)
 	@mkdir -p $(@D)
