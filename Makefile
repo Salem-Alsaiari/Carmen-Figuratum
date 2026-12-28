@@ -13,8 +13,13 @@ RESULT    = build/picture.$(OUT)
 endif
 
 # Change these when running, like: make run IMAGE="my photo.jpg" COLS=200 WORDS="carmen figuratum"
+# For a video: make run VIDEO="my clip.mp4", which needs FFmpeg installed.
 # OUT is png, svg or terminal. COLOR=no makes plain white ASCII.
-# Without COLS it uses 300, or as many as fit in the terminal.
+# Without COLS it uses 300, 150 for videos, or as many as fit in the terminal.
+ifdef VIDEO
+IMAGE    := $(VIDEO)
+OUT      := mp4
+endif
 OUT      ?= png
 IMAGE    ?= tests/images/Tsunami_by_hokusai_19th_century.jpg
 COLS     ?=
