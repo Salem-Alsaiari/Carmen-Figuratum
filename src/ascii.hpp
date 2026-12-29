@@ -1,10 +1,12 @@
 // Turns pixels into coloured characters. draw.hpp turns those into a file.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
 #include "image.hpp"
+#include "letters.hpp"
 
 struct Cell { int r, g, b; };
 
@@ -15,12 +17,8 @@ struct Grid {
 
 inline int brightness(const Cell& c) { return (299 * c.r + 587 * c.g + 114 * c.b) / 1000; }
 
-// Averages the picture (4 bytes per pixel: RGBA) down to one colour per character.
-// line_height says how many letter widths tall a line is.
-inline Grid sample(const unsigned char* rgba, int w, int h, int cols, double line_height) {
-    const double tall = cols * double(h) / w / line_height;
-    check(tall * cols < 1800000, "the result would be too big, use fewer columns");
-    const int rows = std::max(1, int(tall));
+// Averages the picture (4 bytes per pixel: RGBA) down to one colour per cell.
+inline Grid sample(const unsigned char* rgba, int w, int h, int cols, int rows) {
     Grid grid{cols, rows, {}};
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < cols; ++col) {
@@ -42,45 +40,121 @@ inline Grid sample(const unsigned char* rgba, int w, int h, int cols, double lin
     return grid;
 }
 
+// How many rows keep the picture's shape. line_height says how many letter widths tall a line is.
+inline int fitting_rows(int w, int h, int cols, double line_height) {
+    const double tall = cols * double(h) / w / line_height;
+    check(tall * cols < 1800000, "the result would be too big, use fewer columns");
+    return std::max(1, int(tall));
+}
+
 struct Art {
     int cols, rows;
     std::string text;  // one character per cell, no line breaks
     std::vector<Cell> colors;
 };
 
-// Bright spots get characters with more ink, dark spots less. The ramp lists them from least to most.
-// stretch raises the contrast so every picture uses the whole ramp.
-inline std::string ascii_text(const Grid& grid, const std::string& ramp, bool stretch = true) {
+// Each character's cell is split into 2 x 3 zones, to compare the letter's shape with the picture under it.
+constexpr int zones = 6;
+
+// Makes the zones average 0, so only their differences count, and returns how strong those are.
+inline double center(double* v) {
+    double mean = 0, size = 0;
+    for (int i = 0; i < zones; ++i) mean += v[i] / zones;
+    for (int i = 0; i < zones; ++i) v[i] -= mean, size += v[i] * v[i];
+    return std::sqrt(size);
+}
+
+// Picks a character with about the right ink whose shape matches best. spot is where it goes in the picture.
+inline char pick(const Inks& inks, int level, double* light, size_t spot) {
+    if (level == 0) return ' ';
+    static const std::vector<std::vector<double>> shapes = [] {
+        std::vector<std::vector<double>> out;
+        for (const auto& letter : letters) {
+            std::vector<double> v(zones);
+            for (int x = 0; x < 5; ++x)
+                for (int y = 0; y < 7; ++y) v[(y + 1) / 3 * 2 + x / 3] += letter[x] >> y & 1;
+            const double size = center(v.data());
+            for (double& zone : v) zone /= std::max(size, 1e-9);
+            out.push_back(v);
+        }
+        return out;
+    }();
+    // One step more or less ink can't be seen, and gives more shapes to choose from
+    std::string choices;
+    for (int i = std::max(1, level - 1); i <= std::min(int(inks.steps.size()) - 1, level + 1); ++i) choices += inks.steps[i];
+    if (choices.empty()) return ' ';  // no drawn letter has only 1 or 2 dots
+    const double contrast = center(light);
+    if (contrast < 12) {  // no shape to match, so mix them: the same spot always gets the same one, or videos would flicker
+        unsigned mix = unsigned(spot) * 2654435761u;
+        mix = (mix ^ mix >> 15) * 2246822519u;
+        return choices[(mix ^ mix >> 13) % choices.size()];
+    }
+    char best = choices[0];
+    double best_score = -2;
+    for (const char ch : choices) {
+        double score = 0;
+        for (int i = 0; i < zones; ++i) score += shapes[ch - 32][i] * light[i] / contrast;
+        if (score > best_score) best_score = score, best = ch;
+    }
+    return best;
+}
+
+// Bright spots get characters with more ink, dark spots less. With variety, they also match the shapes in fine,
+// which has the same picture in zones. Without it, each brightness always gets the same character.
+// stretch raises the contrast so every picture uses all the ink steps.
+inline std::string ascii_text(const Grid& grid, const Grid& fine, bool variety, const Inks& inks, bool stretch = true) {
     int lo = stretch ? 255 : 0, hi = stretch ? 0 : 255;
     for (const Cell& c : grid.cells) {
         lo = std::min(lo, brightness(c));
         hi = std::max(hi, brightness(c));
     }
+    const int range = std::max(1, hi - lo), top = int(inks.plain.size()) - 1;
     std::string out;
-    for (const Cell& c : grid.cells) out += ramp[(brightness(c) - lo) * (ramp.size() - 1) / std::max(1, hi - lo)];
+    for (size_t i = 0; i < grid.cells.size(); ++i) {
+        const int light_steps = (brightness(grid.cells[i]) - lo) * top;
+        if (!variety) {
+            out += inks.plain[light_steps / range];  // rounding down keeps more of the long dashes in darker areas
+            continue;
+        }
+        const int level = (light_steps + range / 2) / range;
+        const size_t corner = i / grid.cols * 3 * fine.cols + i % grid.cols * 2;
+        double light[zones];
+        for (int z = 0; z < zones; ++z) light[z] = brightness(fine.cells[corner + z / 2 * fine.cols + z % 2]);
+        out += pick(inks, level, light, i);
+    }
     return out;
 }
 
 // Repeats the words across the picture, or uses ASCII if there are none.
-inline Art make_art(const Grid& grid, const std::string& words, bool white, const std::string& ramp, bool stretch = true) {
+inline Art make_art(const Grid& grid, const Grid& fine, const std::string& words, bool white, bool variety, const Inks& inks,
+                    bool stretch = true) {
     Art art{grid.cols, grid.rows, "", grid.cells};
     if (!words.empty()) {
         const std::string repeated = words + ' ';
         for (size_t i = 0; i < grid.cells.size(); ++i) art.text += repeated[i % repeated.size()];
     } else if (white) {
-        art.text = ascii_text(grid, ramp, stretch);
+        art.text = ascii_text(grid, fine, variety, inks, stretch);
         art.colors.assign(grid.cells.size(), {255, 255, 255});
     } else {
-        // The character shows how bright a spot is, so its colour is turned up to full.
+        // The character already shows how bright a spot is, so its colour is turned up most of the way to full.
         // Otherwise dark spots would be darkened twice.
-        Grid light = grid;
-        for (size_t i = 0; i < grid.cells.size(); ++i) {
-            const Cell& c = grid.cells[i];
+        const auto strongest = [](Grid g) {
+            for (Cell& c : g.cells) c.r = c.g = c.b = std::max({c.r, c.g, c.b});
+            return g;
+        };
+        art.text = ascii_text(strongest(grid), strongest(fine), variety, inks, stretch);
+        for (Cell& c : art.colors) {
             const int top = std::max({c.r, c.g, c.b});
-            light.cells[i] = {top, top, top};
-            if (top > 0) art.colors[i] = {c.r * 255 / top, c.g * 255 / top, c.b * 255 / top};
+            const int target = 150 + top * 105 / 255;
+            if (top > 0) c = {c.r * target / top, c.g * target / top, c.b * target / top};
         }
-        art.text = ascii_text(light, ramp, stretch);
     }
     return art;
+}
+
+inline Art make_art(const Image& img, int cols, double line_height, const std::string& words, bool white, bool variety,
+                    const Inks& inks, bool stretch = true) {
+    const int rows = fitting_rows(img.w, img.h, cols, line_height);
+    const Grid fine = words.empty() && variety ? sample(img.rgba.data(), img.w, img.h, cols * 2, rows * 3) : Grid{};
+    return make_art(sample(img.rgba.data(), img.w, img.h, cols, rows), fine, words, white, variety, inks, stretch);
 }

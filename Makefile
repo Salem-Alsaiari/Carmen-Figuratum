@@ -15,7 +15,10 @@ endif
 # Change these when running, like: make run IMAGE="my photo.jpg" COLS=200 WORDS="carmen figuratum"
 # For a video: make run VIDEO="my clip.mp4", which needs FFmpeg installed.
 # OUT is png, svg or terminal. COLOR=no makes plain white ASCII.
-# Without COLS it uses 300, 150 for videos, or as many as fit in the terminal.
+# CONTOUR=yes makes the text follow the shapes in the picture.
+# VARIETY=yes mixes many characters for more detail in ASCII, VARIETY=no uses one for each brightness.
+# Without VARIETY it's no for contours and yes for everything else.
+# Without COLS it uses 300, 200 for contours, 150 for videos, or as many as fit in the terminal.
 ifdef VIDEO
 IMAGE    := $(VIDEO)
 OUT      := mp4
@@ -25,6 +28,8 @@ IMAGE    ?= tests/images/Tsunami_by_hokusai_19th_century.jpg
 COLS     ?=
 WORDS    ?=
 COLOR    ?= yes
+CONTOUR  ?= no
+VARIETY  ?=
 
 # Premade image reader that the test compares ours with. A fixed version, so it can't change by surprise.
 STB_URL  := https://raw.githubusercontent.com/nothings/stb/1da9ade1e66195252114f5da497f244704a6c58d/stb_image.h
@@ -39,7 +44,7 @@ test: $(TESTS)
 	@for t in $(TESTS); do echo "== $$t"; ./$$t || exit 1; done
 
 run: build/carmen$(EXE)
-	@./$< "$(IMAGE)" $(if $(filter terminal,$(OUT)),terminal,'$(RESULT)') "$(COLS)" "$(WORDS)" $(if $(filter no,$(COLOR)),white)
+	@./$< "$(IMAGE)" $(if $(filter terminal,$(OUT)),terminal,'$(RESULT)') "$(COLS)" "$(WORDS)" $(if $(filter no,$(COLOR)),white) $(if $(filter yes,$(CONTOUR)),contour) $(if $(filter yes,$(VARIETY)),variety) $(if $(filter no,$(VARIETY)),plain)
 ifneq ($(OUT),terminal)
 # Explorer reports an error even when the file opens, so its result is ignored
 	@$(OPEN) '$(RESULT)' || true

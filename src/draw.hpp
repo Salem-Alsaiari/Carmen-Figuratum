@@ -2,61 +2,96 @@
 #pragma once
 #include "ascii.hpp"
 
-// Characters from least to most ink. For the picture that's counted from the letter shapes below (blanks
-// and ` repeat because nothing has 1 or 2 dots); for SVG and terminals it's measured from bold Courier New.
-static const std::string picture_ramp = "  ``.-!|:+=*oXaUOHM0#";
-static const std::string font_ramp = " .,:-~!(*7lInxUGXKQWM";
-
-// The usual 5 x 7 dot letters from small LCD screens, space to ~. Each byte is a column, lowest bit at the top.
-// shortcut: blocky letters in English only, use a real font if they need to be smooth or in other scripts
-static const unsigned char letters[95][5] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00}, {0x00, 0x00, 0x5F, 0x00, 0x00}, {0x00, 0x07, 0x00, 0x07, 0x00}, {0x14, 0x7F, 0x14, 0x7F, 0x14},
-    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, {0x23, 0x13, 0x08, 0x64, 0x62}, {0x36, 0x49, 0x55, 0x22, 0x50}, {0x00, 0x05, 0x03, 0x00, 0x00},
-    {0x00, 0x1C, 0x22, 0x41, 0x00}, {0x00, 0x41, 0x22, 0x1C, 0x00}, {0x14, 0x08, 0x3E, 0x08, 0x14}, {0x08, 0x08, 0x3E, 0x08, 0x08},
-    {0x00, 0x50, 0x30, 0x00, 0x00}, {0x08, 0x08, 0x08, 0x08, 0x08}, {0x00, 0x60, 0x60, 0x00, 0x00}, {0x20, 0x10, 0x08, 0x04, 0x02},
-    {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00}, {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31},
-    {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39}, {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03},
-    {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E}, {0x00, 0x36, 0x36, 0x00, 0x00}, {0x00, 0x56, 0x36, 0x00, 0x00},
-    {0x08, 0x14, 0x22, 0x41, 0x00}, {0x14, 0x14, 0x14, 0x14, 0x14}, {0x00, 0x41, 0x22, 0x14, 0x08}, {0x02, 0x01, 0x51, 0x09, 0x06},
-    {0x32, 0x49, 0x79, 0x41, 0x3E}, {0x7E, 0x11, 0x11, 0x11, 0x7E}, {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22},
-    {0x7F, 0x41, 0x41, 0x22, 0x1C}, {0x7F, 0x49, 0x49, 0x49, 0x41}, {0x7F, 0x09, 0x09, 0x09, 0x01}, {0x3E, 0x41, 0x49, 0x49, 0x7A},
-    {0x7F, 0x08, 0x08, 0x08, 0x7F}, {0x00, 0x41, 0x7F, 0x41, 0x00}, {0x20, 0x40, 0x41, 0x3F, 0x01}, {0x7F, 0x08, 0x14, 0x22, 0x41},
-    {0x7F, 0x40, 0x40, 0x40, 0x40}, {0x7F, 0x02, 0x0C, 0x02, 0x7F}, {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E},
-    {0x7F, 0x09, 0x09, 0x09, 0x06}, {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 0x09, 0x19, 0x29, 0x46}, {0x46, 0x49, 0x49, 0x49, 0x31},
-    {0x01, 0x01, 0x7F, 0x01, 0x01}, {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F},
-    {0x63, 0x14, 0x08, 0x14, 0x63}, {0x07, 0x08, 0x70, 0x08, 0x07}, {0x61, 0x51, 0x49, 0x45, 0x43}, {0x00, 0x7F, 0x41, 0x41, 0x00},
-    {0x02, 0x04, 0x08, 0x10, 0x20}, {0x00, 0x41, 0x41, 0x7F, 0x00}, {0x04, 0x02, 0x01, 0x02, 0x04}, {0x40, 0x40, 0x40, 0x40, 0x40},
-    {0x00, 0x01, 0x02, 0x04, 0x00}, {0x20, 0x54, 0x54, 0x54, 0x78}, {0x7F, 0x48, 0x44, 0x44, 0x38}, {0x38, 0x44, 0x44, 0x44, 0x20},
-    {0x38, 0x44, 0x44, 0x48, 0x7F}, {0x38, 0x54, 0x54, 0x54, 0x18}, {0x08, 0x7E, 0x09, 0x01, 0x02}, {0x0C, 0x52, 0x52, 0x52, 0x3E},
-    {0x7F, 0x08, 0x04, 0x04, 0x78}, {0x00, 0x44, 0x7D, 0x40, 0x00}, {0x20, 0x40, 0x44, 0x3D, 0x00}, {0x7F, 0x10, 0x28, 0x44, 0x00},
-    {0x00, 0x41, 0x7F, 0x40, 0x00}, {0x7C, 0x04, 0x18, 0x04, 0x78}, {0x7C, 0x08, 0x04, 0x04, 0x78}, {0x38, 0x44, 0x44, 0x44, 0x38},
-    {0x7C, 0x14, 0x14, 0x14, 0x08}, {0x08, 0x14, 0x14, 0x18, 0x7C}, {0x7C, 0x08, 0x04, 0x04, 0x08}, {0x48, 0x54, 0x54, 0x54, 0x20},
-    {0x04, 0x3F, 0x44, 0x40, 0x20}, {0x3C, 0x40, 0x40, 0x20, 0x7C}, {0x1C, 0x20, 0x40, 0x20, 0x1C}, {0x3C, 0x40, 0x30, 0x40, 0x3C},
-    {0x44, 0x28, 0x10, 0x28, 0x44}, {0x0C, 0x50, 0x50, 0x50, 0x3C}, {0x44, 0x64, 0x54, 0x4C, 0x44}, {0x00, 0x08, 0x36, 0x41, 0x00},
-    {0x00, 0x00, 0x7F, 0x00, 0x00}, {0x00, 0x41, 0x36, 0x08, 0x00}, {0x10, 0x08, 0x08, 0x10, 0x08},
+// A letter is 6 wide and a line is 9 tall. Each dot of a drawn letter is 1.
+struct Letter {
+    double x, y, angle;  // the middle of the letter, and how far it's turned in radians
+    char ch;
+    Cell color;
+    double size = 1;
 };
 
-inline Image draw_picture(const Art& art) {
-    // Each letter gets 6 x 9 dots. With few columns the dots are made bigger, so the picture isn't tiny.
-    const int scale = std::max(1, 300 / art.cols);
-    const int w = art.cols * 6 * scale, h = art.rows * 9 * scale;
+// How far each spot around a letter is from its strokes, which join the dots that touch. Drawing from this keeps
+// letters smooth at any size and angle.
+struct Shape {
+    static constexpr int fine = 8, w = 8 * fine + 1, h = 10 * fine + 1;  // 8 spots per dot, 1.5 dots of room on each side
+    std::vector<float> distance;
+
+    double at(double x, double y) const {  // from the middle of the letter
+        x = (x + 4) * fine, y = (y + 5) * fine;
+        if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) return 9;
+        const int i = int(x), j = int(y);
+        const float* d = &distance[size_t(j) * w + i];
+        const double u = x - i, v = y - j;
+        return (d[0] * (1 - u) + d[1] * u) * (1 - v) + (d[w] * (1 - u) + d[w + 1] * u) * v;
+    }
+};
+
+inline const std::vector<Shape>& shapes() {
+    static const std::vector<Shape> all = [] {
+        std::vector<Shape> out(95);
+        for (int ch = 0; ch < 95; ++ch) {
+            const auto lit = [&](int x, int y) { return x >= 0 && x < 5 && y >= 0 && y < 7 && (letters[ch][x] >> y & 1); };
+            std::vector<float>& d = out[ch].distance;
+            d.assign(size_t(Shape::w) * Shape::h, 9);
+            for (int x = 0; x < 5; ++x) {
+                for (int y = 0; y < 7; ++y) {
+                    if (!lit(x, y)) continue;
+                    // To itself, right, down and both ways diagonally, unless the corner is already joined
+                    const int steps[][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}, {-1, 1}};
+                    for (const auto& s : steps) {
+                        if (!lit(x + s[0], y + s[1])) continue;
+                        if (s[0] && s[1] && (lit(x + s[0], y) || lit(x, y + s[1]))) continue;
+                        for (int j = 0; j < Shape::h; ++j) {
+                            for (int i = 0; i < Shape::w; ++i) {
+                                const double px = double(i) / Shape::fine - 2 - x, py = double(j) / Shape::fine - 2 - y;
+                                const double along = (px * s[0] + py * s[1]) / std::max(1, s[0] * s[0] + s[1] * s[1]);
+                                const double t = std::max(0.0, std::min(1.0, along));
+                                float& best = d[size_t(j) * Shape::w + i];
+                                best = std::min(best, float(std::hypot(px - t * s[0], py - t * s[1])));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }();
+    return all;
+}
+
+// scale is how many pixels one dot gets.
+inline Image draw_letters(int width, int height, double scale, const std::vector<Letter>& text) {
+    const int w = int(std::lround(width * scale)), h = int(std::lround(height * scale));
     check_size(w, h);
     Image img{w, h, Bytes(size_t(w) * h * 4)};
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            unsigned char* out = &img.rgba[4 * (size_t(y) * w + x)];
-            out[3] = 255;
-            const int dot_x = x / scale % 6, dot_y = y / scale % 9 - 1;
-            if (dot_x == 5 || dot_y < 0 || dot_y > 6) continue;  // gap between letters
-            const size_t cell = size_t(y / scale / 9) * art.cols + x / scale / 6;
-            if (!(letters[art.text[cell] - 32][dot_x] >> dot_y & 1)) continue;
-            const Cell& c = art.colors[cell];
-            out[0] = c.r;
-            out[1] = c.g;
-            out[2] = c.b;
+    for (size_t i = 3; i < img.rgba.size(); i += 4) img.rgba[i] = 255;
+    for (const Letter& l : text) {
+        if (l.ch == ' ') continue;
+        const Shape& shape = shapes()[l.ch - 32];
+        const double c = std::cos(l.angle) / l.size, s = std::sin(l.angle) / l.size, sharp = scale * l.size;
+        // Half the size of the box around the turned letter
+        const double wide = (std::abs(c) * 3.2 + std::abs(s) * 4.2) * l.size * l.size, tall = (std::abs(s) * 3.2 + std::abs(c) * 4.2) * l.size * l.size;
+        const int color[] = {l.color.r, l.color.g, l.color.b};
+        for (int y = std::max(0, int((l.y - tall) * scale)); y < std::min<double>(h, (l.y + tall) * scale); ++y) {
+            for (int x = std::max(0, int((l.x - wide) * scale)); x < std::min<double>(w, (l.x + wide) * scale); ++x) {
+                const double dx = (x + 0.5) / scale - l.x, dy = (y + 0.5) / scale - l.y;
+                const double cover = std::min(1.0, 0.5 + (0.55 - shape.at(dx * c + dy * s, dy * c - dx * s)) * sharp);
+                if (cover <= 0) continue;
+                unsigned char* out = &img.rgba[4 * (size_t(y) * w + x)];
+                for (int j = 0; j < 3; ++j) out[j] = std::max<int>(out[j], int(out[j] + (color[j] - out[j]) * cover));
+            }
         }
     }
     return img;
+}
+
+inline Image draw_picture(const Art& art, int least_width = 600) {
+    std::vector<Letter> text;
+    for (int i = 0; i < int(art.text.size()); ++i)
+        text.push_back({i % art.cols * 6 + 2.5, i / art.cols * 9 + 4.5, 0, art.text[i], art.colors[i]});
+    // With few columns the letters are made bigger, so the picture isn't tiny.
+    // least_width is in letters: 600 means 300 columns get 2 pixels per dot.
+    return draw_letters(art.cols * 6, art.rows * 9, std::max(1, least_width / art.cols), text);
 }
 
 inline std::string rgb(const Cell& c, char separator) {

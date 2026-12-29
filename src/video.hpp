@@ -78,7 +78,7 @@ inline bool read_frame(FILE* in, Image& img) {
 }
 
 // Returns how many frames it made.
-inline int make_video(const std::string& input, const std::string& output, int cols, const std::string& words, bool white) {
+inline int make_video(const std::string& input, const std::string& output, int cols, const std::string& words, bool white, bool variety) {
     std::error_code missing;
     check(!std::filesystem::equivalent(input, output, missing), "the new video can't replace the original");
     const std::string rate = frame_rate(input);
@@ -87,9 +87,8 @@ inline int make_video(const std::string& input, const std::string& output, int c
     check(read_frame(in.file, frame), "the video has no frames");
 
     const auto draw = [&] {
-        const Grid grid = sample(frame.rgba.data(), frame.w, frame.h, cols, 1.5);
         // Stretching each frame's contrast separately would make the video flicker
-        return draw_picture(make_art(grid, words, white, picture_ramp, false));
+        return draw_picture(make_art(frame, cols, 1.5, words, white, variety, picture_inks(), false), 300);
     };
     Image text = draw();
     // MP4 needs an even height; the row this can cut off is always a blank gap below the letters.

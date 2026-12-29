@@ -8,39 +8,55 @@
 
 int main() {
     // Black, white, and white but fully transparent
-    const unsigned char px[] = {0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0};
-    assert(ascii_text(sample(px, 3, 1, 3, 1.5), font_ramp) == " M ");
+    const Image px{3, 1, {0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0}};
+    const std::string text = make_art(px, 3, 1.5, "", true, true, font_inks()).text;
+    assert(text[0] == ' ' && (text[1] == 'W' || text[1] == 'M') && text[2] == ' ');
     // More columns than pixels must not read outside the picture
-    assert(ascii_text(sample(px, 2, 1, 8, 1.5), font_ramp) == "    MMMM    MMMM");
+    assert(make_art(px, 9, 1.5, "", true, true, font_inks()).text.size() == 18);
     // A very tall, thin picture must be refused, not fill the memory
     bool refused = false;
     try {
-        sample(px, 1, 100000000, 300, 1.5);
+        fitting_rows(1, 100000000, 300, 1.5);
     } catch (const std::exception&) {
         refused = true;
     }
     assert(refused);
 
-    // Coloured ASCII: the character carries the brightness, the colour is turned up to full
-    const unsigned char reds[] = {0, 0, 0, 255, 100, 50, 0, 255, 200, 100, 0, 255};
-    const Grid red_grid = sample(reds, 3, 1, 3, 1.5);
-    const Art red = make_art(red_grid, "", false, font_ramp);
-    assert(red.text == " lM" && rgb(red.colors[1], ',') == "255,127,0" && rgb(red.colors[2], ',') == "255,127,0");
-    assert(rgb(make_art(red_grid, "", true, font_ramp).colors[1], ',') == "255,255,255");
+    // Coloured ASCII: the character carries most of the brightness, so dark colours are turned up
+    const Image reds{3, 1, {0, 0, 0, 255, 100, 50, 0, 255, 200, 100, 0, 255}};
+    const Art red = make_art(reds, 3, 1.5, "", false, true, font_inks());
+    assert(red.text[0] == ' ' && rgb(red.colors[1], ',') == "191,95,0" && rgb(red.colors[2], ',') == "232,116,0");
+    assert(rgb(make_art(reds, 3, 1.5, "", true, true, font_inks()).colors[1], ',') == "255,255,255");
+
+    // Without variety each brightness has its own character
+    assert(make_art(reds, 3, 1.5, "", false, false, font_inks()).text == " lM");
+    assert(make_art(reds, 3, 1.5, "", false, false, picture_inks()).text == " =#");
+
+    // Every character has an ink step, and gets picked for about the right brightness
+    for (const Inks* inks : {&picture_inks(), &font_inks()}) {
+        int count = 0;
+        for (const std::string& step : inks->steps) count += int(step.size());
+        assert(inks->steps.size() == 21 && inks->plain.size() == 21 && count == 95);
+        for (int level = 0; level <= 20; ++level) {
+            for (size_t spot = 0; spot < 100; ++spot) {
+                double noise[zones];
+                for (double& v : noise) v = std::rand() % 256;
+                const char ch = pick(*inks, level, noise, spot);
+                int ink = 0;
+                while (inks->steps[ink].find(ch) == std::string::npos) ++ink;
+                assert(std::abs(ink - level) <= 1);
+            }
+        }
+    }
+    // The shape follows the picture: light along the bottom, the left side, or a slope
+    double bottom[] = {0, 0, 0, 0, 200, 200}, slope[] = {0, 200, 100, 100, 200, 0};
+    assert(pick(picture_inks(), 5, bottom, 0) == '_' && pick(picture_inks(), 5, slope, 0) == '/');
 
     // Words repeat, keep the picture's colour, and can't break the SVG
-    const Art words = make_art(red_grid, "<", false, font_ramp);
+    const Art words = make_art(reds, 3, 1.5, "<", false, true, font_inks());
     assert(words.text == "< <");
     assert(draw_svg(words).find("<tspan fill='rgb(200,100,0)'>&lt;</tspan></text>") != std::string::npos);
     assert(draw_terminal(words).find("\x1b[38;2;200;100;0m<\x1b[0m\n") != std::string::npos);
-
-    // Step number i of the picture's ramp has about i dots of ink
-    for (int i = 0; i < int(picture_ramp.size()); ++i) {
-        int dots = 0;
-        for (const int column : letters[picture_ramp[i] - 32])
-            for (int bit = 0; bit < 7; ++bit) dots += column >> bit & 1;
-        assert(std::abs(dots - i) <= 1);
-    }
 
     // Our reader must get back exactly what our writer saved
     Image noise{101, 67, {}};

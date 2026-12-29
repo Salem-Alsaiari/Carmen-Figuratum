@@ -1,0 +1,241 @@
+// Makes the text follow the shapes in the picture: finds which way the edges run everywhere, draws evenly
+// spaced curves along them, and puts the words or ASCII on those curves.
+#pragma once
+#include <cmath>
+
+#include "draw.hpp"
+
+// Distances are in the same units as the other drawings: a letter is 6 wide and a line is 9 tall.
+struct Point { double x, y; };
+struct ContourArt {
+    int w, h;
+    std::vector<Letter> letters;
+};
+
+using Plane = std::vector<float>;
+
+// Blurs with a moving average, three times, which is close to a proper soft blur.
+inline Plane blur(Plane p, int w, int h, int radius) {
+    const auto pass = [&](int lines, int line_step, int n, int step) {
+        std::vector<float> old(n);
+        for (int line = 0; line < lines; ++line) {
+            float* a = &p[size_t(line) * line_step];
+            for (int i = 0; i < n; ++i) old[i] = a[size_t(i) * step];
+            const auto at = [&](int i) { return old[std::max(0, std::min(n - 1, i))]; };
+            double sum = 0;
+            for (int i = -radius; i <= radius; ++i) sum += at(i);
+            for (int i = 0; i < n; ++i) {
+                a[size_t(i) * step] = float(sum / (2 * radius + 1));
+                sum += at(i + radius + 1) - at(i - radius);
+            }
+        }
+    };
+    for (int i = 0; i < 3; ++i) {
+        pass(h, w, w, 1);
+        pass(w, 1, h, w);
+    }
+    return p;
+}
+
+class ContourTracer {
+public:
+    ContourTracer(const Image& img, int cols)
+        : grid(sample(img.rgba.data(), img.w, img.h, cols * 2, fitting_rows(img.w, img.h, cols * 2, 1))), w(grid.cols), h(grid.rows),
+          box(int(gap * biggest) + 1), near_w(w * size / box + 1), nearby(size_t(near_w) * (h * size / box + 1)) {
+        Plane light(size_t(w) * h);
+        for (size_t i = 0; i < light.size(); ++i) light[i] = float(brightness(grid.cells[i]));
+        light = blur(light, w, h, 1);
+        // The slope of the brightness points across an edge. Its products can be averaged
+        // without opposite slopes, like the two sides of a line, cancelling out.
+        xx.resize(light.size()), xy = yy = xx;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const auto at = [&](int u, int v) {
+                    return light[size_t(std::max(0, std::min(h - 1, v))) * w + std::max(0, std::min(w - 1, u))];
+                };
+                const float dx = at(x + 1, y) - at(x - 1, y), dy = at(x, y + 1) - at(x, y - 1);
+                const size_t i = size_t(y) * w + x;
+                xx[i] = dx * dx, xy[i] = dx * dy, yy[i] = dy * dy;
+            }
+        }
+        // Small letters where there's a lot to see, big ones where it's calm
+        scales.resize(light.size());
+        double usual = 0;
+        for (size_t i = 0; i < scales.size(); ++i) usual += scales[i] = std::sqrt(xx[i] + yy[i]);
+        usual = usual / double(scales.size()) + 0.5;
+        scales = blur(scales, w, h, 4);
+        for (float& v : scales) v = float(biggest - (biggest - smallest) * v / (v + usual));
+        scales = blur(scales, w, h, 3);
+        // Close edges count most. Smooth areas have none, so there the wider blurs decide.
+        for (Plane* p : {&xx, &xy, &yy}) {
+            const Plane a = blur(*p, w, h, 2), b = blur(*p, w, h, 8), c = blur(*p, w, h, 30);
+            for (size_t i = 0; i < a.size(); ++i) (*p)[i] = a[i] + b[i] / 5 + c[i] / 25;
+        }
+        for (float& v : yy) v += 0.5f;  // with no edges at all, lines are level
+    }
+
+    // single_letters puts lone letters in the gaps that are too small for a line.
+    std::vector<std::vector<Point>> trace(bool single_letters) {
+        // Start on the strongest edges so the words hug them, then fill outwards from those lines
+        std::vector<size_t> seeds(xx.size());
+        for (size_t i = 0; i < seeds.size(); ++i) seeds[i] = i;
+        std::stable_sort(seeds.begin(), seeds.end(), [&](size_t a, size_t b) { return xx[a] + yy[a] > xx[b] + yy[b]; });
+        for (size_t i = 0; i < seeds.size(); ++i) {
+            if (i == seeds.size() / 20) fill();
+            add_line({(seeds[i] % w + 0.5) * size, (seeds[i] / w + 0.5) * size});
+        }
+        fill();
+        if (single_letters) {
+            shortest = 6;
+            for (const size_t i : seeds) add_line({(i % w + 0.5) * size, (i / w + 0.5) * size});
+        }
+        return lines;
+    }
+
+    Cell color(Point p) const {
+        const int x = std::max(0, std::min(w - 1, int(p.x / size))), y = std::max(0, std::min(h - 1, int(p.y / size)));
+        return grid.cells[size_t(y) * w + x];
+    }
+    // How big letters are here
+    double scale(Point p) const {
+        const int x = std::max(0, std::min(w - 1, int(p.x / size))), y = std::max(0, std::min(h - 1, int(p.y / size)));
+        return scales[size_t(y) * w + x];
+    }
+    int width() const { return w * size; }
+    int height() const { return h * size; }
+
+private:
+    static constexpr int size = 3;  // of one grid cell
+    static constexpr int gap = 9;   // between lines of normal-sized letters
+    static constexpr double smallest = 0.5, biggest = 1.4;  // letters
+
+    Grid grid;
+    int w, h, box, near_w;
+    std::vector<std::vector<Point>> nearby;  // points on finished lines, by which box x box square they're in
+    int shortest = 4 * 6;  // lines with room for fewer than 4 letters are left out
+    Plane xx, xy, yy, scales;
+    std::vector<std::vector<Point>> lines;
+    size_t filled = 0;
+
+    bool inside(Point p) const { return p.x >= 0 && p.y >= 0 && p.x < width() && p.y < height(); }
+
+    bool crowded(Point p, double distance) const {
+        const int cx = int(p.x) / box, cy = int(p.y) / box, near_h = int(nearby.size()) / near_w;
+        for (int y = std::max(0, cy - 1); y <= std::min(near_h - 1, cy + 1); ++y)
+            for (int x = std::max(0, cx - 1); x <= std::min(near_w - 1, cx + 1); ++x)
+                for (const Point& q : nearby[size_t(y) * near_w + x])
+                    if (std::hypot(p.x - q.x, p.y - q.y) < distance) return true;
+        return false;
+    }
+
+    // Which way the edges run here, always pointing right
+    Point direction(Point p) const {
+        const double gx = std::max(0.0, std::min(w - 1.0, p.x / size - 0.5)), gy = std::max(0.0, std::min(h - 1.0, p.y / size - 0.5));
+        const int x = int(gx), y = int(gy), x1 = std::min(w - 1, x + 1), y1 = std::min(h - 1, y + 1);
+        const auto mix = [&](const Plane& v) {
+            const double top = v[size_t(y) * w + x] * (x + 1 - gx) + v[size_t(y) * w + x1] * (gx - x);
+            const double bottom = v[size_t(y1) * w + x] * (x + 1 - gx) + v[size_t(y1) * w + x1] * (gx - x);
+            return top * (y + 1 - gy) + bottom * (gy - y);
+        };
+        const double across = 0.5 * std::atan2(2 * mix(xy), mix(xx) - mix(yy));
+        const Point along{-std::sin(across), std::cos(across)};
+        return along.x < 0 ? Point{-along.x, -along.y} : along;
+    }
+
+    // Walks from a point until it leaves the picture, meets another line, turns sharply or would turn upside down.
+    std::vector<Point> walk(Point p, int sign) const {
+        std::vector<Point> out;
+        Point last = direction(p);
+        for (;;) {
+            p = {p.x + sign * last.x, p.y + sign * last.y};
+            if (!inside(p) || crowded(p, 7.2 * scale(p))) return out;
+            Point d = direction(p);
+            double same = d.x * last.x + d.y * last.y;
+            if (same < 0) d = {-d.x, -d.y}, same = -same;
+            if (same < 1 - 0.02 / (scale(p) * scale(p)) || d.x < -0.2) return out;
+            out.push_back(p);
+            last = d;
+        }
+    }
+
+    void add_line(Point seed) {
+        if (!inside(seed) || crowded(seed, gap * 0.9 * scale(seed))) return;
+        std::vector<Point> line = walk(seed, -1);
+        std::reverse(line.begin(), line.end());
+        line.push_back(seed);
+        const std::vector<Point> right = walk(seed, 1);
+        line.insert(line.end(), right.begin(), right.end());
+        if (line.size() < shortest * scale(seed)) return;
+        for (const Point& p : line) nearby[size_t(int(p.y) / box) * near_w + int(p.x) / box].push_back(p);
+        lines.push_back(line);
+    }
+
+    // Adds lines one gap above and below the ones we have, until nothing fits.
+    void fill() {
+        for (; filled < lines.size(); ++filled) {
+            for (size_t i = 0; i < lines[filled].size(); i += 6) {
+                const Point p = lines[filled][i], d = direction(p);
+                const double away = gap * scale(p);
+                add_line({p.x - d.y * away, p.y + d.x * away});
+                add_line({p.x + d.y * away, p.y - d.x * away});
+            }
+        }
+    }
+};
+
+// Uses ASCII if there are no words.
+inline ContourArt make_contour_art(const Image& img, int cols, const std::string& words, bool white, bool variety, const Inks& inks) {
+    ContourTracer tracer(img, cols);
+    ContourArt art{tracer.width(), tracer.height(), {}};
+    const std::string text = words + ' ';
+    size_t next = 0;
+    for (const std::vector<Point>& line : tracer.trace(words.empty() && variety)) {  // words and plain ASCII look best as long, clear lines
+        while (next % text.size() && text[next % text.size() - 1] != ' ') ++next;  // start each line with a whole word
+        for (double start = 0;;) {
+            const double size = tracer.scale(line[size_t(start)]), end = start + 6 * size;
+            if (end > line.size()) break;
+            const Point a = line[size_t(start)], b = line[std::min(line.size() - 1, size_t(end))], p = line[size_t(start + 3 * size)];
+            art.letters.push_back({p.x, p.y, std::atan2(b.y - a.y, b.x - a.x), text[next++ % text.size()], tracer.color(p), size});
+            if (end >= line.size()) break;
+            start = end;
+        }
+    }
+    check(!art.letters.empty(), "there's no room for the text, use more columns");
+    if (words.empty()) {
+        // Picks characters and colours the same way as straight ASCII, as if the letters were one long row
+        const int n = int(art.letters.size());
+        Grid row{n, 1, {}}, fine{n * 2, 3, std::vector<Cell>(size_t(n) * zones)};
+        for (int i = 0; i < n; ++i) {
+            const Letter& l = art.letters[i];
+            row.cells.push_back(l.color);
+            for (int z = 0; z < zones; ++z) {
+                const double x = (z % 2 ? 1.5 : -1.5) * l.size, y = (z / 2 - 1) * 3 * l.size, c = std::cos(l.angle), s = std::sin(l.angle);
+                fine.cells[size_t(z / 2) * n * 2 + i * 2 + z % 2] = tracer.color({l.x + x * c - y * s, l.y + x * s + y * c});
+            }
+        }
+        const Art ascii = make_art(row, fine, "", white, variety, inks);
+        for (size_t i = 0; i < art.letters.size(); ++i) {
+            art.letters[i].ch = ascii.text[i];
+            art.letters[i].color = ascii.colors[i];
+        }
+    }
+    return art;
+}
+
+inline Image draw_picture(const ContourArt& art) {
+    return draw_letters(art.w, art.h, std::max(2.0, 2700.0 / art.w), art.letters);
+}
+
+inline std::string draw_svg(const ContourArt& art) {
+    std::string out = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 " + std::to_string(art.w) + ' ' + std::to_string(art.h) + "'>\n"
+                      "<style>text{font:bold 10px 'Courier New',monospace;text-anchor:middle}</style>\n"
+                      "<clipPath id='edge'><rect width='" + std::to_string(art.w) + "' height='" + std::to_string(art.h) + "'/></clipPath>\n"
+                      "<rect width='100%' height='100%'/>\n<g clip-path='url(#edge)'>\n";  // cuts letters off at the edges
+    for (const Letter& l : art.letters) {
+        if (l.ch == ' ') continue;
+        char place[128];
+        std::snprintf(place, sizeof place, "<text y='3' transform='translate(%.1f %.1f)rotate(%.1f)scale(%.2f)' fill='rgb(", l.x, l.y, l.angle * 57.29578, l.size);
+        out += place + rgb(l.color, ',') + ")'>" + (l.ch == '<' ? "&lt;" : l.ch == '&' ? "&amp;" : std::string(1, l.ch)) + "</text>\n";
+    }
+    return out + "</g></svg>\n";
+}

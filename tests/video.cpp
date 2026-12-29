@@ -13,7 +13,7 @@ int main() {
     assert(!std::system("ffmpeg -v error -y -f lavfi -i color=red:s=80x60:r=10:d=1 -f lavfi -i color=lime:s=80x60:r=10:d=1"
                         " -f lavfi -i color=blue:s=80x60:r=10:d=1 -f lavfi -i sine=d=3 -filter_complex \"[0][1][2]concat=n=3\""
                         " -pix_fmt yuv444p -c:v libx264 \"build/test clip.mp4\""));
-    assert(make_video("build/test clip.mp4", "build/test text.mp4", 10, "#", false) == 30);
+    assert(make_video("build/test clip.mp4", "build/test text.mp4", 10, "#", false, true) == 30);
 
     // The text video must have the same frames, in the same order, with the same colours
     Pipe in = open_frames("build/test text.mp4", frame_rate("build/test text.mp4"));
@@ -37,7 +37,7 @@ int main() {
     // It must refuse to write over the original
     bool refused = false;
     try {
-        make_video("build/test clip.mp4", "build/../build/test clip.mp4", 10, "", false);
+        make_video("build/test clip.mp4", "build/../build/test clip.mp4", 10, "", false, true);
     } catch (const std::exception&) {
         refused = true;
     }
