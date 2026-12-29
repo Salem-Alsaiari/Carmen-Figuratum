@@ -1,5 +1,6 @@
 #undef NDEBUG
 #include <cassert>
+#include <memory>
 
 #include "../src/contour.hpp"
 
@@ -59,6 +60,46 @@ int main() {
     for (size_t i = 0; i < noise.rgba.size(); ++i)
         if (i % 4 < 3) noise.rgba[i] = (unsigned char)(i / 4 * 2654435761u >> 24);
     assert(make_contour_art(noise, 100, "", false, true, picture_inks()).letters.size() > make_contour_art(noise, 100, "", false, false, picture_inks()).letters.size());
+
+    // In a video the letters stay in place between frames, but still follow a shape that moves
+    const auto disc = [](double middle) {
+        Image img{200, 200, Bytes(200 * 200 * 4, 255)};
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 200; ++x)
+                if (std::hypot(x - middle, y - 99.5) > 50)
+                    for (int c = 0; c < 3; ++c) img.rgba[4 * (y * 200 + x) + c] = 0;
+        return img;
+    };
+    const auto draw = [](ContourTracer& t) { return make_contour_art(t, "two words", false, false, picture_inks(), false).letters; };
+    auto tracer = std::make_unique<ContourTracer>(disc(70), 100, false);
+    std::vector<Letter> before = draw(*tracer);
+    for (int frame = 1; frame <= 40; ++frame) {
+        const double middle = 70 + std::min(frame, 30) * 2;  // moves, then waits for the lines to catch up
+        tracer = std::make_unique<ContourTracer>(disc(middle), 100, false, tracer.get());
+        const std::vector<Letter> now = draw(*tracer);
+        size_t same = 0;
+        for (const Letter& a : now)
+            for (const Letter& b : before) same += std::hypot(a.x - b.x, a.y - b.y) < 0.01 && a.ch == b.ch;
+        assert(same > now.size() * 0.8);
+        before = now;
+    }
+    near_edge = follow = 0;
+    for (size_t i = 0; i < before.size(); ++i) {
+        const Letter& l = before[i];
+        for (size_t j = 0; j < i; ++j) assert(std::hypot(l.x - before[j].x, l.y - before[j].y) > 2.5 * std::min(l.size, before[j].size));
+        const double dx = l.x - 391.5, dy = l.y - 300, r = std::hypot(dx, dy);
+        if (std::abs(r - 150) > 10) continue;
+        ++near_edge;
+        follow += std::abs(dx * std::cos(l.angle) + dy * std::sin(l.angle)) / r < 0.4;
+    }
+    assert(before.size() > 1000 && near_edge > 80 && follow > near_edge * 0.9);
+
+    // A new scene starts over
+    const Image white{200, 200, Bytes(200 * 200 * 4, 255)};
+    ContourTracer after(white, 100, false, tracer.get()), fresh(white, 100, false);
+    const std::vector<Letter> a = draw(after), b = draw(fresh);
+    assert(a.size() == b.size());
+    for (size_t i = 0; i < a.size(); ++i) assert(a[i].x == b[i].x && a[i].y == b[i].y && a[i].ch == b[i].ch);
 
     // Every letter, straight or turned a quarter, is bright on its dots and dark on the others
     for (char ch = '!'; ch <= '~'; ++ch) {

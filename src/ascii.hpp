@@ -13,6 +13,7 @@ struct Cell { int r, g, b; };
 struct Grid {
     int cols, rows;
     std::vector<Cell> cells;
+    std::vector<size_t> spots = {};  // where each cell is in the picture, if that's not its place in the list
 };
 
 inline int brightness(const Cell& c) { return (299 * c.r + 587 * c.g + 114 * c.b) / 1000; }
@@ -120,7 +121,7 @@ inline std::string ascii_text(const Grid& grid, const Grid& fine, bool variety, 
         const size_t corner = i / grid.cols * 3 * fine.cols + i % grid.cols * 2;
         double light[zones];
         for (int z = 0; z < zones; ++z) light[z] = brightness(fine.cells[corner + z / 2 * fine.cols + z % 2]);
-        out += pick(inks, level, light, i);
+        out += pick(inks, level, light, grid.spots.empty() ? i : grid.spots[i]);
     }
     return out;
 }
