@@ -4,8 +4,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 
-#include "draw.hpp"
+#include "contour.hpp"
 
 // A running program that we read from ("r") or write to ("w").
 struct Pipe {
@@ -78,7 +79,7 @@ inline bool read_frame(FILE* in, Image& img) {
 }
 
 // Returns how many frames it made.
-inline int make_video(const std::string& input, const std::string& output, int cols, const std::string& words, bool white, bool variety) {
+inline int make_video(const std::string& input, const std::string& output, int cols, const std::string& words, bool white, bool contour, bool variety) {
     std::error_code missing;
     check(!std::filesystem::equivalent(input, output, missing), "the new video can't replace the original");
     const std::string rate = frame_rate(input);
@@ -86,16 +87,21 @@ inline int make_video(const std::string& input, const std::string& output, int c
     Image frame;
     check(read_frame(in.file, frame), "the video has no frames");
 
+    std::unique_ptr<ContourTracer> tracer;
     const auto draw = [&] {
         // Stretching each frame's contrast separately would make the video flicker
+        if (contour) {
+            tracer = std::make_unique<ContourTracer>(frame, cols, words.empty() && variety, tracer.get());
+            return draw_picture(make_contour_art(*tracer, words, white, variety, picture_inks(), false), 1800);
+        }
         return draw_picture(make_art(frame, cols, 1.5, words, white, variety, picture_inks(), false), 300);
     };
     Image text = draw();
-    // MP4 needs an even height; the row this can cut off is always a blank gap below the letters.
+    // MP4 needs an even size, so this can cut off one row or column of pixels.
     // The sound comes from the original video, if it has any.
     Pipe out("ffmpeg -v error -y -f rawvideo -pixel_format rgba -video_size " + std::to_string(text.w) + 'x' +
              std::to_string(text.h) + " -framerate " + rate + " -i - -i " + quoted(input) +
-             " -map 0:v -map 1:a:0? -vf crop=iw:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv"
+             " -map 0:v -map 1:a:0? -vf crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_color_matrix=bt709:out_range=tv"
              " -c:v libx264 -preset veryfast -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709"
              " -c:a aac -movflags +faststart " + quoted(output), "w");
     int count = 0;

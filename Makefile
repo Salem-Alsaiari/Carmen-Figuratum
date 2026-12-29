@@ -15,10 +15,10 @@ endif
 # Change these when running, like: make run IMAGE="my photo.jpg" COLS=200 WORDS="carmen figuratum"
 # For a video: make run VIDEO="my clip.mp4", which needs FFmpeg installed.
 # OUT is png, svg or terminal. COLOR=no makes plain white ASCII.
-# CONTOUR=yes makes the text follow the shapes in the picture.
+# CONTOUR=yes makes the text follow the shapes in the picture or video.
 # VARIETY=yes mixes many characters for more detail in ASCII, VARIETY=no uses one for each brightness.
 # Without VARIETY it's no for contours and yes for everything else.
-# Without COLS it uses 300, 200 for contours, 150 for videos, or as many as fit in the terminal.
+# Without COLS it uses 300, 200 for pictures with contours, 150 for videos, or as many as fit in the terminal.
 ifdef VIDEO
 IMAGE    := $(VIDEO)
 OUT      := mp4

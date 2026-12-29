@@ -6,7 +6,7 @@ Turn images and videos into living pictures made of words. Built in C++.
 
 - Turns PNG and JPG pictures into ASCII characters or your own words, in colour or plain white.
 - Saves the result as a PNG or SVG, or prints it in the terminal.
-- Can bend the text along the shapes in a picture instead of using straight rows.
+- Can bend the text along the shapes in a picture or video instead of using straight rows.
 - Turns videos into text videos and keeps the sound.
 
 The PNG and JPG readers and the PNG writer are written from scratch, without libraries.
@@ -27,6 +27,7 @@ make run IMAGE="photo.jpg" WORDS="carmen figuratum" COLS=100
 make run IMAGE="photo.jpg" WORDS="carmen figuratum" CONTOUR=yes
 make run IMAGE="photo.jpg" OUT=svg
 make run VIDEO="clip.mp4"
+make run VIDEO="clip.mp4" CONTOUR=yes
 ```
 
 This builds the program, saves the result as `build/picture.png` (or `.svg` or `.mp4`) and opens it. Each run replaces the last result of the same kind.
@@ -36,10 +37,10 @@ This builds the program, saves the result as `build/picture.png` (or `.svg` or `
 | `IMAGE` | The picture to use | The Great Wave |
 | `VIDEO` | The video to use instead of a picture | |
 | `OUT` | `png`, `svg` or `terminal`, for pictures | `png` |
-| `COLS` | How many characters wide, from 1 to 1000 | 300, 200 for contours, 150 for videos, or what fits in the terminal |
+| `COLS` | How many characters wide, from 1 to 1000 | 300, 200 for pictures with contours, 150 for videos, or what fits in the terminal |
 | `WORDS` | The words to draw with | ASCII characters |
 | `COLOR` | `no` makes plain white ASCII | In colour |
-| `CONTOUR` | `yes` makes the text follow the shapes in the picture, with smaller letters where there's more detail. Only works for `png` and `svg`. | Straight rows |
+| `CONTOUR` | `yes` makes the text follow the shapes in the picture, with smaller letters where there's more detail. Doesn't work in the terminal. | Straight rows |
 | `VARIETY` | For ASCII: `yes` mixes many characters for more detail, `no` uses one for each brightness for a cleaner look | `no` with `CONTOUR=yes`, otherwise `yes` |
 
 More columns show more detail, and fewer columns make the words easier to read.

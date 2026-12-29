@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
         std::cerr << "The output must end in .png, .svg or .mp4, or be the word terminal.\n";
         return 1;
     }
-    const int fitting = terminal ? prepare_terminal() : contour ? 200 : video ? 150 : 300;
+    const int fitting = terminal ? prepare_terminal() : video ? 150 : contour ? 200 : 300;
     const int cols = argc > 3 && *argv[3] ? std::atoi(argv[3]) : fitting;
     if (cols < 1 || cols > 1000) {
         std::cerr << "Columns must be a number from 1 to 1000.\n";
@@ -70,8 +70,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (contour && (terminal || video)) {
-        std::cerr << "Following the picture's shapes only works for .png and .svg.\n";
+    if (contour && terminal) {
+        std::cerr << "Following the picture's shapes doesn't work in the terminal.\n";
         return 1;
     }
 
@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
     }
     try {
         if (video) {
-            const int frames = make_video(argv[1], output, cols, words, white, variety);
+            const int frames = make_video(argv[1], output, cols, words, white, contour, variety);
             std::cout << "Saved " << output << " (" << frames << " frames)\n";
             return 0;
         }

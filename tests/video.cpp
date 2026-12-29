@@ -13,7 +13,7 @@ int main() {
     assert(!std::system("ffmpeg -v error -y -f lavfi -i color=red:s=80x60:r=10:d=1 -f lavfi -i color=lime:s=80x60:r=10:d=1"
                         " -f lavfi -i color=blue:s=80x60:r=10:d=1 -f lavfi -i sine=d=3 -filter_complex \"[0][1][2]concat=n=3\""
                         " -pix_fmt yuv444p -c:v libx264 \"build/test clip.mp4\""));
-    assert(make_video("build/test clip.mp4", "build/test text.mp4", 10, "#", false, true) == 30);
+    assert(make_video("build/test clip.mp4", "build/test text.mp4", 10, "#", false, false, true) == 30);
 
     // The text video must have the same frames, in the same order, with the same colours
     Pipe in = open_frames("build/test text.mp4", frame_rate("build/test text.mp4"));
@@ -29,6 +29,12 @@ int main() {
     }
     assert(count == 30);
 
+    // Text that follows the shapes works too, and its size is made even
+    assert(make_video("build/test clip.mp4", "build/test contour.mp4", 7, "#", false, true, false) == 30);
+    Pipe contour = open_frames("build/test contour.mp4", frame_rate("build/test contour.mp4"));
+    for (count = 0; read_frame(contour.file, img); ++count) assert(img.w % 2 == 0 && img.h % 2 == 0);
+    assert(count == 30);
+
     // The sound must be there too
     Pipe sound("ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 \"build/test text.mp4\"", "r");
     char line[16] = "";
@@ -37,7 +43,7 @@ int main() {
     // It must refuse to write over the original
     bool refused = false;
     try {
-        make_video("build/test clip.mp4", "build/../build/test clip.mp4", 10, "", false, true);
+        make_video("build/test clip.mp4", "build/../build/test clip.mp4", 10, "", false, false, true);
     } catch (const std::exception&) {
         refused = true;
     }
