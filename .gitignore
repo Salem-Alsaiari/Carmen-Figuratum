@@ -68,3 +68,6 @@ Testing/
 
 # Downloaded clips, too big for the repo
 videos/
+
+# WebAssembly, built by GitHub Pages
+web/dist/

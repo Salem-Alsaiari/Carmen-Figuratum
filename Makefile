@@ -40,7 +40,7 @@ STB_URL  := https://raw.githubusercontent.com/nothings/stb/1da9ade1e66195252114f
 HEADERS  := $(wildcard src/*.hpp)
 TESTS    := $(patsubst tests/%.cpp,build/test_%$(EXE),$(wildcard tests/*.cpp))
 
-.PHONY: test run bench clean
+.PHONY: test run bench wasm clean
 .DELETE_ON_ERROR:
 
 test: $(TESTS)
@@ -65,6 +65,18 @@ bench: build/bench$(EXE) build/carmen$(EXE) build/old/bench$(EXE)
 	@./build/old/bench$(EXE) build/old/carmen$(EXE) build/old build/clip.mkv
 	@./build/bench$(EXE) build/carmen$(EXE) build/new build/clip.mkv build/old
 
+# The camera page's C++ as WebAssembly, which GitHub Pages builds too. Needs Emscripten.
+# To try the page: make wasm, then python -m http.server -d web, and open http://localhost:8000
+EMXX      ?= em++
+WASMFLAGS := -std=c++17 -O3 -msimd128 -Wall -Wextra -fwasm-exceptions -sMODULARIZE -sEXPORT_NAME=createCarmen -sSINGLE_FILE \
+             -sENVIRONMENT=worker,node -sALLOW_MEMORY_GROWTH -sEXPORTED_RUNTIME_METHODS=cwrap,HEAPU8
+
+wasm: web/dist/carmen.js
+
+web/dist/carmen.js: web/carmen_wasm.cpp $(HEADERS)
+	@mkdir -p $(@D)
+	$(EMXX) $(WASMFLAGS) $< -o $@
+
 build/bench$(EXE): bench/bench.cpp $(HEADERS)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc $< -o $@ $(LDFLAGS)
@@ -83,6 +95,8 @@ build/test_%$(EXE): tests/%.cpp $(HEADERS)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -isystem build $< -o $@ $(LDFLAGS)
 
+build/test_web$(EXE): web/carmen_wasm.cpp
+
 build/test_images$(EXE): build/stb_image.h
 
 build/stb_image.h:
@@ -90,4 +104,4 @@ build/stb_image.h:
 	curl -fsSL $(STB_URL) -o $@
 
 clean:
-	rm -rf build
+	rm -rf build web/dist
