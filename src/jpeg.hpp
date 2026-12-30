@@ -5,6 +5,7 @@
 #include <string>
 
 #include "image.hpp"
+#include "parallel.hpp"
 
 namespace jpeg {
 
@@ -17,27 +18,56 @@ static const int zigzag[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 1
 struct Bits {
     const Bytes& data;
     size_t pos;
-    int buf = 0, left = 0;
+    unsigned long long buf = 0;
+    int left = 0;  // how many bits at the bottom of buf are still unread
 
-    int bit() {
-        if (left == 0) {
-            buf = byte_at(data, pos++);
-            // FF 00 means a plain FF byte; FF and anything else is a marker, so the scan ended early
-            if (buf == 0xFF) check(byte_at(data, pos++) == 0, "the picture data ends too early");
-            left = 8;
+    // Reads ahead, but never past the end of the scan.
+    void fill() {
+        while (left <= 48 && pos < data.size()) {
+            // FF 00 means a plain FF byte; FF and anything else is a marker, so the scan ends there
+            const bool full = data[pos] == 0xFF;
+            if (full && (pos + 1 == data.size() || data[pos + 1] != 0)) return;
+            buf = buf << 8 | data[pos];
+            left += 8;
+            pos += full ? 2 : 1;
         }
-        return buf >> --left & 1;
     }
-    int bits(int n) {
-        int v = 0;
-        while (n--) v = v << 1 | bit();
-        return v;
+    int bit() { return bits(1); }
+    int bits(int n) {  // up to 16
+        if (left < n) fill();
+        check(left >= n, "the picture data ends too early");
+        left -= n;
+        return int(buf >> left & ((1u << n) - 1));
     }
     // Reads an n-bit number where the lower half of the range means negative values.
     int number(int n) {
         if (n == 0) return 0;
         const int v = bits(n);
         return v < 1 << (n - 1) ? v - (1 << n) + 1 : v;
+    }
+};
+
+// Looks up short codes in one step instead of going bit by bit.
+struct Table : Huffman {
+    static constexpr int most = 9;  // bits
+    struct { int symbol, length; } fast[1 << most] = {};  // for every way the next bits can look. Longer codes have length 0
+
+    void prepare() {
+        int code = 0, index = 0;
+        for (int len = 1; len <= most; ++len, code *= 2)
+            for (int i = 0; i < count[len]; ++i, ++code, ++index)
+                for (int rest = 0; rest < 1 << (most - len); ++rest) fast[(code << (most - len)) + rest] = {symbols[index], len};
+    }
+    int decode(Bits& in) const {
+        if (in.left < 16) in.fill();
+        if (in.left >= most) {
+            const auto& found = fast[in.buf >> (in.left - most) & ((1 << most) - 1)];
+            if (found.length) {
+                in.left -= found.length;
+                return found.symbol;
+            }
+        }
+        return Huffman::decode(in);
     }
 };
 
@@ -53,7 +83,7 @@ struct Component {  // brightness or one of the two colour channels
 
 struct Scan { int start, end, high, low, run; };
 
-inline void read_block(Bits& in, Component& c, short* b, Scan& s, bool progressive, const Huffman* dc, const Huffman* ac) {
+inline void read_block(Bits& in, Component& c, short* b, Scan& s, bool progressive, const Table* dc, const Table* ac) {
     if (s.start == 0) {
         if (s.high) {  // a later pass adds one more bit of precision
             if (in.bit()) b[0] |= 1 << s.low;
@@ -66,7 +96,7 @@ inline void read_block(Bits& in, Component& c, short* b, Scan& s, bool progressi
     }
     if (s.end == 0) return;
 
-    const Huffman& table = ac[c.ac];
+    const Table& table = ac[c.ac];
     int k = std::max(1, s.start);
     if (s.high == 0) {
         if (s.run) {
@@ -129,30 +159,43 @@ inline Bytes to_pixels(const Component& c) {
 
     const size_t stride = size_t(c.across) * 8;
     Bytes out(stride * c.down * 8);
-    for (int by = 0; by < c.down; ++by) {
-        for (int bx = 0; bx < c.across; ++bx) {
-            const short* b = &c.coef[(size_t(by) * c.across + bx) * 64];
-            float rows[64] = {};
-            for (int v = 0; v < 8; ++v)
-                for (int u = 0; u < 8; ++u) {
-                    const float strength = float(b[v * 8 + u]) * c.quant[v * 8 + u];
-                    if (strength != 0)
+    in_parallel(c.down, [&](int from, int to) {
+        for (int by = from; by < to; ++by) {
+            for (int bx = 0; bx < c.across; ++bx) {
+                const short* b = &c.coef[(size_t(by) * c.across + bx) * 64];
+                float rows[64] = {};
+                bool used[8] = {}, flat = true;  // most blocks have no fine detail, so many rows stay 0
+                for (int v = 0; v < 8; ++v)
+                    for (int u = 0; u < 8; ++u) {
+                        const float strength = float(b[v * 8 + u]) * c.quant[v * 8 + u];
+                        if (strength == 0) continue;
+                        used[v] = true;
+                        if (u || v) flat = false;
                         for (int x = 0; x < 8; ++x) rows[v * 8 + x] += strength * wave[x][u];
+                    }
+                unsigned char* corner = &out[size_t(by) * 8 * stride + bx * 8];
+                if (flat) {  // only the average, so every pixel is the same
+                    const auto value = (unsigned char)std::clamp(128.5f + rows[0] * wave[0][0], 0.f, 255.f);
+                    for (int y = 0; y < 8; ++y) std::fill_n(corner + y * stride, 8, value);
+                    continue;
                 }
-            for (int y = 0; y < 8; ++y)
-                for (int x = 0; x < 8; ++x) {
-                    float sum = 128.5f;
-                    for (int v = 0; v < 8; ++v) sum += rows[v * 8 + x] * wave[y][v];
-                    out[(size_t(by) * 8 + y) * stride + bx * 8 + x] = (unsigned char)std::clamp(sum, 0.f, 255.f);
+                for (int y = 0; y < 8; ++y) {
+                    float sums[8];
+                    for (float& sum : sums) sum = 128.5f;
+                    for (int v = 0; v < 8; ++v)
+                        for (int x = 0; used[v] && x < 8; ++x) sums[x] += rows[v * 8 + x] * wave[y][v];
+                    for (int x = 0; x < 8; ++x)
+                        corner[y * stride + x] = (unsigned char)std::clamp(sums[x], 0.f, 255.f);
                 }
+            }
         }
-    }
+    });
     return out;
 }
 
 inline Image decode(const Bytes& d) {
     int quant[4][64] = {};
-    Huffman dc[4], ac[4];
+    Table dc[4], ac[4];
     std::vector<Component> comps;
     int w = 0, h = 0, hmax = 1, vmax = 1, restart = 0, adobe = -1;
     bool progressive = false, scanned = false;
@@ -181,11 +224,12 @@ inline Image decode(const Bytes& d) {
             while (pos < end) {
                 const int info = byte_at(d, pos++);
                 check((info & 15) < 4 && info >> 4 < 2, "bad JPG table");
-                Huffman t;
+                Table t;
                 int total = 0;
                 for (int len = 1; len <= 16; ++len) total += t.count[len] = byte_at(d, pos++);
                 t.check_valid();
                 for (int i = 0; i < total; ++i) t.symbols.push_back(byte_at(d, pos++));
+                t.prepare();
                 (info >> 4 ? ac : dc)[info & 15] = t;
             }
         } else if (marker == 0xDD) {
@@ -277,25 +321,30 @@ inline Image decode(const Bytes& d) {
     }
     const bool is_rgb = comps.size() == 3 && (adobe == 0 || (adobe < 0 && comps[0].id == 'R' && comps[1].id == 'G' && comps[2].id == 'B'));
     Image img{w, h, Bytes(size_t(w) * h * 4)};
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            float v[3] = {};
-            for (size_t i = 0; i < comps.size(); ++i) {
-                const Component& c = comps[i];  // colour channels are often stored at half size
-                v[i] = planes[i][size_t(y * c.v / vmax) * c.across * 8 + x * c.h / hmax];
+    // Colour channels are often stored at half size, so this is where each column is in every channel
+    std::vector<std::vector<int>> columns(comps.size(), std::vector<int>(w));
+    for (size_t i = 0; i < comps.size(); ++i)
+        for (int x = 0; x < w; ++x) columns[i][x] = x * comps[i].h / hmax;
+    in_parallel(h, [&](int from, int to) {
+        for (int y = from; y < to; ++y) {
+            const unsigned char* rows[3] = {};
+            for (size_t i = 0; i < comps.size(); ++i) rows[i] = &planes[i][size_t(y * comps[i].v / vmax) * comps[i].across * 8];
+            for (int x = 0; x < w; ++x) {
+                float v[3] = {};
+                for (size_t i = 0; i < comps.size(); ++i) v[i] = rows[i][columns[i][x]];
+                if (comps.size() == 1) v[1] = v[2] = v[0];
+                else if (!is_rgb) {
+                    const float bright = v[0], cb = v[1] - 128, cr = v[2] - 128;
+                    v[0] = bright + 1.402f * cr;
+                    v[1] = bright - 0.344136f * cb - 0.714136f * cr;
+                    v[2] = bright + 1.772f * cb;
+                }
+                unsigned char* out = &img.rgba[4 * (size_t(y) * w + x)];
+                for (int j = 0; j < 3; ++j) out[j] = (unsigned char)std::clamp(v[j] + 0.5f, 0.f, 255.f);
+                out[3] = 255;
             }
-            if (comps.size() == 1) v[1] = v[2] = v[0];
-            else if (!is_rgb) {
-                const float bright = v[0], cb = v[1] - 128, cr = v[2] - 128;
-                v[0] = bright + 1.402f * cr;
-                v[1] = bright - 0.344136f * cb - 0.714136f * cr;
-                v[2] = bright + 1.772f * cb;
-            }
-            unsigned char* out = &img.rgba[4 * (size_t(y) * w + x)];
-            for (int j = 0; j < 3; ++j) out[j] = (unsigned char)std::clamp(v[j] + 0.5f, 0.f, 255.f);
-            out[3] = 255;
         }
-    }
+    });
     return img;
 }
 

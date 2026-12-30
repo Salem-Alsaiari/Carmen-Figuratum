@@ -42,6 +42,7 @@ This builds the program, saves the result as `build/picture.png` (or `.svg` or `
 | `COLOR` | `no` makes plain white ASCII | In colour |
 | `CONTOUR` | `yes` makes the text follow the shapes in the picture, with smaller letters where there's more detail. Doesn't work in the terminal. | Straight rows |
 | `VARIETY` | For ASCII: `yes` mixes many characters for more detail, `no` uses one for each brightness for a cleaner look | `no` with `CONTOUR=yes`, otherwise `yes` |
+| `SPEED` | For videos: `veryfast`, `faster`, `fast`, `medium`, `slow`, `slower` or `veryslow`. Slower ones take longer to save. `slower` and `veryslow` make smaller files. | `veryfast` |
 
 More columns show more detail, and fewer columns make the words easier to read.
 
@@ -57,6 +58,38 @@ make test
 ```
 
 This needs internet the first time, to download [stb_image](https://github.com/nothings/stb), which the picture readers are checked against. The video test is skipped if FFmpeg isn't installed.
+
+## Speed
+
+Work is split over the processor's cores, and slow steps are skipped or reused where they can be. With the usual number of columns the results are exactly the same as with the first, simple version. With some other numbers, colours can be off by 1 out of 255. On a laptop with 16 threads:
+
+| | First version | Now | |
+|---|---|---|---|
+| 10-megapixel photo | 1.0 s | 0.23 s | 4.4x faster |
+| 12-second HD video | 9.6 s | 3.3 s | 2.9x faster |
+| The same video with contours | 16.0 s | 4.3 s | 3.7x faster |
+
+FFmpeg alone needs about 2.6 s to open and save that video.
+
+`SPEED` changes the time and the file size. For the same video with straight rows:
+
+| `SPEED` | Time | File size |
+|---|---|---|
+| `veryfast` | 3.4 s | 9.5 MB |
+| `faster` | 3.6 s | 9.3 MB |
+| `fast` | 3.8 s | 9.5 MB |
+| `medium` | 4.1 s | 9.1 MB |
+| `slow` | 5.4 s | 8.5 MB |
+| `slower` | 7.1 s | 5.0 MB |
+| `veryslow` | 12.1 s | 4.1 MB |
+
+With contours the files shrink less, from 8.4 MB to 7.3 MB with `slower`.
+
+```sh
+make bench
+```
+
+This times both versions on your computer, step by step, and checks that their results match. It needs FFmpeg, and `BENCH_VIDEO="clip.mp4"` picks the video.
 
 ## License
 

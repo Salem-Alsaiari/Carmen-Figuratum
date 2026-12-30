@@ -1,9 +1,11 @@
-// Usage: carmen <image or video> <output> [columns] [words] [white] [contour] [variety or plain]
+// Usage: carmen <image or video> <output> [columns] [words] [white] [contour] [variety or plain] [speed=veryfast]
 // The output is a file ending in .png or .svg, or the word terminal. For a video it ends in .mp4.
 // Use "" to skip columns or words. "white" makes plain ASCII without colours.
 // "contour" makes the text follow the shapes in the picture.
 // "variety" mixes many characters for more detail in ASCII, "plain" uses one for each brightness.
 // If neither is given, contours are plain and everything else has variety.
+// "speed=" is for videos: veryfast, faster, fast, medium, slow, slower or veryslow.
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -36,17 +38,23 @@ int prepare_terminal() {
 
 int main(int argc, char** argv) {
     bool white = false, contour = false, variety = false, plain = false, bad = argc < 3;
+    std::string speed = speeds[0];
     for (int i = 5; i < argc; ++i) {
         const std::string option = argv[i];
         if (option == "white") white = true;
         else if (option == "contour") contour = true;
         else if (option == "variety") variety = true;
         else if (option == "plain") plain = true;
+        else if (option.compare(0, 6, "speed=") == 0) speed = option.substr(6);
         else bad = true;
     }
     if (!variety && !plain) variety = !contour;
     if (bad || (variety && plain)) {
-        std::cerr << "Usage: carmen <image or video> <output> [columns] [words] [white] [contour] [variety or plain]\n";
+        std::cerr << "Usage: carmen <image or video> <output> [columns] [words] [white] [contour] [variety or plain] [speed=veryfast]\n";
+        return 1;
+    }
+    if (std::find(speeds.begin(), speeds.end(), speed) == speeds.end()) {
+        std::cerr << "The speed must be veryfast, faster, fast, medium, slow, slower or veryslow.\n";
         return 1;
     }
     const std::string output = argv[2], type = output.substr(output.size() - std::min<size_t>(4, output.size()));
@@ -82,7 +90,7 @@ int main(int argc, char** argv) {
     }
     try {
         if (video) {
-            const int frames = make_video(argv[1], output, cols, words, white, contour, variety);
+            const int frames = make_video(argv[1], output, cols, words, white, contour, variety, speed);
             std::cout << "Saved " << output << " (" << frames << " frames)\n";
             return 0;
         }

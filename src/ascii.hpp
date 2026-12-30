@@ -7,6 +7,7 @@
 
 #include "image.hpp"
 #include "letters.hpp"
+#include "parallel.hpp"
 
 struct Cell { int r, g, b; };
 
@@ -20,24 +21,26 @@ inline int brightness(const Cell& c) { return (299 * c.r + 587 * c.g + 114 * c.b
 
 // Averages the picture (4 bytes per pixel: RGBA) down to one colour per cell.
 inline Grid sample(const unsigned char* rgba, int w, int h, int cols, int rows) {
-    Grid grid{cols, rows, {}};
-    for (int row = 0; row < rows; ++row) {
-        for (int col = 0; col < cols; ++col) {
-            const int x0 = int((long long)col * w / cols), x1 = std::max(x0 + 1, int((long long)(col + 1) * w / cols));
-            const int y0 = int((long long)row * h / rows), y1 = std::max(y0 + 1, int((long long)(row + 1) * h / rows));
-            long long r = 0, g = 0, b = 0;
-            for (int y = y0; y < y1; ++y) {
-                for (int x = x0; x < x1; ++x) {
-                    const unsigned char* p = rgba + 4 * ((long long)y * w + x);
-                    r += p[0] * p[3];  // transparent pixels fade to the black background
-                    g += p[1] * p[3];
-                    b += p[2] * p[3];
+    Grid grid{cols, rows, std::vector<Cell>(size_t(cols) * rows)};
+    in_parallel(rows, [&](int from, int to) {
+        for (int row = from; row < to; ++row) {
+            for (int col = 0; col < cols; ++col) {
+                const int x0 = int((long long)col * w / cols), x1 = std::max(x0 + 1, int((long long)(col + 1) * w / cols));
+                const int y0 = int((long long)row * h / rows), y1 = std::max(y0 + 1, int((long long)(row + 1) * h / rows));
+                long long r = 0, g = 0, b = 0;
+                for (int y = y0; y < y1; ++y) {
+                    for (int x = x0; x < x1; ++x) {
+                        const unsigned char* p = rgba + 4 * ((long long)y * w + x);
+                        r += p[0] * p[3];  // transparent pixels fade to the black background
+                        g += p[1] * p[3];
+                        b += p[2] * p[3];
+                    }
                 }
+                const long long n = 255LL * (x1 - x0) * (y1 - y0);
+                grid.cells[size_t(row) * cols + col] = {int(r / n), int(g / n), int(b / n)};
             }
-            const long long n = 255LL * (x1 - x0) * (y1 - y0);
-            grid.cells.push_back({int(r / n), int(g / n), int(b / n)});
         }
-    }
+    });
     return grid;
 }
 
