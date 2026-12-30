@@ -7,6 +7,22 @@
 #include "../src/png_write.hpp"
 
 int main() {
+    // Splitting work does every row once, and passes errors on
+    for (int rows = 0; rows < 2000; ++rows) {
+        std::vector<int> times(rows);
+        in_parallel(rows, [&](int from, int to) {
+            for (int i = from; i < to; ++i) ++times[i];
+        });
+        for (const int n : times) assert(n == 1);
+        bool failed = false;
+        try {
+            in_parallel(rows, [&](int from, int to) { check(rows / 2 < from || rows / 2 >= to, "this part fails"); });
+        } catch (const std::exception&) {
+            failed = true;
+        }
+        assert(failed == (rows > 0));
+    }
+
     // Black, white, and white but fully transparent
     const Image px{3, 1, {0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0}};
     const std::string text = make_art(px, 3, 1.5, "", true, true, font_inks()).text;

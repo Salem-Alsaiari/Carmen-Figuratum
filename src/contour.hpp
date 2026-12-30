@@ -6,7 +6,6 @@
 #include "draw.hpp"
 
 // Distances are in the same units as the other drawings: a letter is 6 wide and a line is 9 tall.
-struct Point { double x, y; };
 struct ContourArt {
     int w, h;
     std::vector<Letter> letters;
@@ -25,34 +24,52 @@ using Plane = std::vector<float>;
 
 // Blurs with a moving average, three times, which is close to a proper soft blur.
 inline Plane blur(Plane p, int w, int h, int radius) {
-    const auto pass = [&](int lines, int line_step, int n, int step) {
-        std::vector<float> old(n);
-        for (int line = 0; line < lines; ++line) {
-            float* a = &p[size_t(line) * line_step];
-            for (int i = 0; i < n; ++i) old[i] = a[size_t(i) * step];
-            const auto at = [&](int i) { return old[std::max(0, std::min(n - 1, i))]; };
+    const int size = 2 * radius + 1;
+    Plane old;
+    std::vector<double> sums(w);
+    for (int i = 0; i < 3; ++i) {
+        old.resize(size_t(w) + size + 1);
+        for (int y = 0; y < h; ++y) {
+            float* row = &p[size_t(y) * w];
+            // The edges are repeated outwards so every average has enough numbers
+            std::fill(old.begin(), old.begin() + radius, row[0]);
+            std::copy(row, row + w, old.begin() + radius);
+            std::fill(old.begin() + radius + w, old.end(), row[w - 1]);
             double sum = 0;
-            for (int i = -radius; i <= radius; ++i) sum += at(i);
-            for (int i = 0; i < n; ++i) {
-                a[size_t(i) * step] = float(sum / (2 * radius + 1));
-                sum += at(i + radius + 1) - at(i - radius);
+            for (int x = 0; x < size; ++x) sum += old[x];
+            for (int x = 0; x < w; ++x) {
+                row[x] = float(sum / size);
+                sum += old[x + size] - old[x];
             }
         }
-    };
-    for (int i = 0; i < 3; ++i) {
-        pass(h, w, w, 1);
-        pass(w, 1, h, w);
+        // Down the columns, a whole row at a time because memory is fastest in order
+        old = p;
+        const auto row = [&](int y) { return &old[size_t(std::max(0, std::min(h - 1, y))) * w]; };
+        std::fill(sums.begin(), sums.end(), 0);
+        for (int y = -radius; y <= radius; ++y)
+            for (int x = 0; x < w; ++x) sums[x] += row(y)[x];
+        for (int y = 0; y < h; ++y) {
+            const float *in = row(y + radius + 1), *out = row(y - radius);
+            float* to = &p[size_t(y) * w];
+            for (int x = 0; x < w; ++x) {
+                to[x] = float(sums[x] / size);
+                sums[x] += in[x] - out[x];
+            }
+        }
     }
     return p;
 }
 
 class ContourTracer {
 public:
-    // single_letters puts lone letters in the gaps that are too small for a line.
-    // For a video, before is the previous frame: lines that still fit stay where they are, so the text doesn't jump around.
-    ContourTracer(const Image& img, int cols, bool single_letters, const ContourTracer* before = nullptr)
+    ContourTracer(const Image& img, int cols, bool single_letters, const ContourTracer* before = nullptr) : ContourTracer(img, cols) {
+        trace(single_letters, before);
+    }
+
+    // Only finds the edges. trace has to come after it. For videos they're apart because several frames can do this part at once.
+    ContourTracer(const Image& img, int cols)
         : grid(sample(img.rgba.data(), img.w, img.h, cols * 2, fitting_rows(img.w, img.h, cols * 2, 1))), w(grid.cols), h(grid.rows),
-          box(int(gap * biggest) + 1), near_w(w * size / box + 1), nearby(size_t(near_w) * (h * size / box + 1)) {
+          near_w(w * size / box + 1), newest(size_t(near_w) * (h * size / box + 1), -1) {
         Plane light(size_t(w) * h);
         for (size_t i = 0; i < light.size(); ++i) light[i] = float(brightness(grid.cells[i]));
         light = blur(light, w, h, 1);
@@ -78,20 +95,30 @@ public:
         for (float& v : scales) v = float(biggest - (biggest - smallest) * v / (v + usual));
         scales = blur(scales, w, h, 3);
         // Close edges count most. Smooth areas have none, so there the wider blurs decide.
-        for (Plane* p : {&xx, &xy, &yy}) {
-            const Plane a = blur(*p, w, h, 2), b = blur(*p, w, h, 8), c = blur(*p, w, h, 30);
-            for (size_t i = 0; i < a.size(); ++i) (*p)[i] = a[i] + b[i] / 5 + c[i] / 25;
-        }
+        Plane* const planes[] = {&xx, &xy, &yy};
+        in_parallel(3, [&](int from, int to) {
+            for (int which = from; which < to; ++which) {
+                Plane& p = *planes[which];
+                const Plane a = blur(p, w, h, 2), b = blur(p, w, h, 8), c = blur(p, w, h, 30);
+                for (size_t i = 0; i < a.size(); ++i) p[i] = a[i] + b[i] / 5 + c[i] / 25;
+            }
+        });
         for (float& v : yy) v += 0.5f;  // with no edges at all, lines are level
+    }
+
+    // Draws the lines. single_letters puts lone letters in the gaps that are too small for a line.
+    // For a video, before is the previous frame: lines that still fit stay where they are, so the text doesn't jump around.
+    void trace(bool single_letters, const ContourTracer* before = nullptr) {
         if (before && !new_scene(*before)) {
             // Follow changes gradually, so noise in the video doesn't move the lines
             const auto ease = [](Plane& now, const Plane& old) {
                 for (size_t i = 0; i < now.size(); ++i) now[i] = old[i] * 0.7f + now[i] * 0.3f;
             };
             ease(xx, before->xx), ease(xy, before->xy), ease(yy, before->yy), ease(scales, before->scales);
+            nearby.reserve(before->nearby.size() * 5 / 4);
             keep_lines(*before, single_letters ? 1 : 4);
         }
-        trace(single_letters);
+        add_lines(single_letters);
     }
 
     std::vector<Line> lines;
@@ -117,26 +144,54 @@ private:
     static constexpr double smallest = 0.5, biggest = 1.4;  // letters
 
     Grid grid;
-    int w, h, box, near_w;
-    struct Near { Point p; int line; };
-    std::vector<std::vector<Near>> nearby;  // points on finished lines, by which box x box square they're in
+    int w, h, near_w;
+    // Points on finished lines. Those in the same box x box square are chained together, starting from the newest one.
+    static constexpr int box = 6;
+    struct Near { Point p; int line, next; };
+    std::vector<Near> nearby;
+    std::vector<int> newest;
     int shortest = 4 * 6;  // lines with room for fewer than 4 letters are left out
     Plane xx, xy, yy, scales;
     size_t filled = 0;
+    std::vector<std::vector<Point>> beside;  // where there's room next to each line from the previous frame
 
-    void trace(bool single_letters) {
+    void add_lines(bool single_letters) {
         // Start on the strongest edges so the words hug them, then fill outwards from those lines
-        std::vector<size_t> seeds(xx.size());
-        for (size_t i = 0; i < seeds.size(); ++i) seeds[i] = i;
-        std::stable_sort(seeds.begin(), seeds.end(), [&](size_t a, size_t b) { return xx[a] + yy[a] > xx[b] + yy[b]; });
-        for (size_t i = 0; i < seeds.size(); ++i) {
-            if (i == seeds.size() / 20) fill();
-            add_line({(seeds[i] % w + 0.5) * size, (seeds[i] / w + 0.5) * size});
+        struct Seed {
+            float edge;
+            int cell;
+            bool operator<(const Seed& s) const { return edge != s.edge ? edge > s.edge : cell < s.cell; }
+        };
+        const auto middle = [&](const Seed& s) { return Point{(s.cell % w + 0.5) * size, (s.cell / w + 0.5) * size}; };
+        std::vector<Seed> seeds(xx.size());
+        for (size_t i = 0; i < seeds.size(); ++i) seeds[i] = {xx[i] + yy[i], int(i)};
+        const auto strongest = seeds.begin() + seeds.size() / 20;  // the strongest 20th comes before this one
+        std::nth_element(seeds.begin(), strongest, seeds.end());
+        const Seed limit = *strongest;
+        if (!lines.empty()) {  // most spots already have a line from the previous frame, and sorting them would be a waste
+            in_parallel(int(seeds.size()), [&](int from, int to) {
+                for (int i = from; i < to; ++i)
+                    if (no_room(middle(seeds[i]))) seeds[i].cell = -1;
+            });
+            seeds.erase(std::remove_if(seeds.begin(), seeds.end(), [](const Seed& s) { return s.cell < 0; }), seeds.end());
+            // The same for the spots next to those lines, where fill would look
+            beside.resize(lines.size());
+            in_parallel(int(lines.size()), [&](int from, int to) {
+                for (int i = from; i < to; ++i)
+                    for (const Point& p : neighbors(lines[i]))
+                        if (inside(p) && !no_room(p)) beside[i].push_back(p);
+            });
+        }
+        std::sort(seeds.begin(), seeds.end());
+        bool filled_strongest = false;
+        for (const Seed& s : seeds) {
+            if (!filled_strongest && !(s < limit)) fill(), filled_strongest = true;
+            add_line(middle(s));
         }
         fill();
         if (single_letters) {
             shortest = 6;
-            for (const size_t i : seeds) add_line({(i % w + 0.5) * size, (i / w + 0.5) * size});
+            for (const Seed& s : seeds) add_line(middle(s));
         }
     }
 
@@ -157,14 +212,21 @@ private:
 
     // Keeps the parts of the old lines that still follow the picture, and makes them longer where there's room now.
     void keep_lines(const ContourTracer& before, size_t fewest) {
-        for (const Line& old : before.lines) {
-            const auto fits = [&](const Line::Slot& s) {
-                const Point a = old.points[size_t(s.start)], b = old.points[size_t(s.start + 3 * s.size)];
-                const double length = std::hypot(b.x - a.x, b.y - a.y), bigger = s.size / scale(b);
-                return bigger > 0.7 && bigger < 1.4 && mismatch(b, {(b.x - a.x) / length, (b.y - a.y) / length}) < 0.1;
-            };
+        std::vector<std::vector<char>> fits(before.lines.size());  // for every letter on every old line
+        in_parallel(int(fits.size()), [&](int from, int to) {
+            for (int i = from; i < to; ++i) {
+                const Line& old = before.lines[i];
+                for (const Line::Slot& s : old.slots) {
+                    const Point a = old.points[size_t(s.start)], b = old.points[size_t(s.start + 3 * s.size)];
+                    const double length = std::hypot(b.x - a.x, b.y - a.y), bigger = s.size / scale(b);
+                    fits[i].push_back(bigger > 0.7 && bigger < 1.4 && mismatch(b, {(b.x - a.x) / length, (b.y - a.y) / length}) < 0.1);
+                }
+            }
+        });
+        for (size_t n = 0; n < fits.size(); ++n) {
+            const Line& old = before.lines[n];
             for (size_t i = 0, end; i < old.slots.size(); i = end + 1) {
-                for (end = i; end < old.slots.size() && fits(old.slots[end]);) ++end;
+                for (end = i; end < old.slots.size() && fits[n][end];) ++end;
                 if (end == i || end - i < fewest) continue;
                 const size_t from = size_t(old.slots[i].start);
                 const size_t to = std::min(old.points.size(), size_t(old.slots[end - 1].start + 6 * old.slots[end - 1].size) + 1);
@@ -211,18 +273,32 @@ private:
     }
 
     void remember(const std::vector<Point>& points, int line) {
-        for (const Point& p : points) nearby[size_t(int(p.y) / box) * near_w + int(p.x) / box].push_back({p, line});
+        for (const Point& p : points) {
+            int& first = newest[size_t(int(p.y) / box) * near_w + int(p.x) / box];
+            nearby.push_back({p, line, first});
+            first = int(nearby.size()) - 1;
+        }
     }
 
     bool inside(Point p) const { return p.x >= 0 && p.y >= 0 && p.x < width() && p.y < height(); }
 
     // Ignores the points of the line that's being made longer.
     bool crowded(Point p, double distance, int own = -1) const {
-        const int cx = int(p.x) / box, cy = int(p.y) / box, near_h = int(nearby.size()) / near_w;
-        for (int y = std::max(0, cy - 1); y <= std::min(near_h - 1, cy + 1); ++y)
-            for (int x = std::max(0, cx - 1); x <= std::min(near_w - 1, cx + 1); ++x)
-                for (const Near& q : nearby[size_t(y) * near_w + x])
-                    if ((p.x - q.p.x) * (p.x - q.p.x) + (p.y - q.p.y) * (p.y - q.p.y) < distance * distance && q.line != own) return true;
+        const auto found = [&](int x, int y) {
+            for (int i = newest[size_t(y) * near_w + x]; i >= 0; i = nearby[i].next) {
+                const Near& q = nearby[i];
+                if ((p.x - q.p.x) * (p.x - q.p.x) + (p.y - q.p.y) * (p.y - q.p.y) < distance * distance && q.line != own) return true;
+            }
+            return false;
+        };
+        // Most spots that are taken have a line in their own box, so looking there first saves the rest
+        if (inside(p) && found(int(p.x) / box, int(p.y) / box)) return true;
+        const int near_h = int(newest.size()) / near_w;
+        const int left = std::max(0, int(p.x - distance) / box), right = std::min(near_w - 1, int(p.x + distance) / box);
+        const int top = std::max(0, int(p.y - distance) / box), bottom = std::min(near_h - 1, int(p.y + distance) / box);
+        for (int y = top; y <= bottom; ++y)
+            for (int x = left; x <= right; ++x)
+                if (found(x, y)) return true;
         return false;
     }
 
@@ -235,9 +311,15 @@ private:
             const double bottom = v[size_t(y1) * w + x] * (x + 1 - gx) + v[size_t(y1) * w + x1] * (gx - x);
             return top * (y + 1 - gy) + bottom * (gy - y);
         };
-        const double across = 0.5 * std::atan2(2 * mix(xy), mix(xx) - mix(yy));
-        const Point along{-std::sin(across), std::cos(across)};
-        return along.x < 0 ? Point{-along.x, -along.y} : along;
+        // The direction has half the angle of (a, b). This gets it without the slow sin, cos and atan2.
+        const double a = mix(xx) - mix(yy), b = 2 * mix(xy), length = std::sqrt(a * a + b * b);
+        if (length == 0) return {0, 1};
+        if (a > 0) {
+            const double down = std::sqrt((1 + a / length) / 2), right = b / length / (2 * down);
+            return right > 0 ? Point{right, -down} : Point{-right, down};
+        }
+        const double right = std::sqrt((1 - a / length) / 2);
+        return {right, -b / length / (2 * right)};
     }
 
     // Walks from a point until it leaves the picture, meets another line, turns sharply or would turn upside down.
@@ -255,8 +337,10 @@ private:
         }
     }
 
+    bool no_room(Point seed) const { return crowded(seed, gap * 0.9 * scale(seed)); }
+
     void add_line(Point seed) {
-        if (!inside(seed) || crowded(seed, gap * 0.9 * scale(seed))) return;
+        if (!inside(seed) || no_room(seed)) return;
         std::vector<Point> line = walk(seed, -1, direction(seed));
         std::reverse(line.begin(), line.end());
         line.push_back(seed);
@@ -268,16 +352,22 @@ private:
         add_slots(lines.back());
     }
 
-    // Adds lines one gap above and below the ones we have, until nothing fits.
-    void fill() {
-        for (; filled < lines.size(); ++filled) {
-            for (size_t i = 0; i < lines[filled].points.size(); i += 6) {
-                const Point p = lines[filled].points[i], d = direction(p);
-                const double away = gap * scale(p);
-                add_line({p.x - d.y * away, p.y + d.x * away});
-                add_line({p.x + d.y * away, p.y - d.x * away});
-            }
+    // Spots one gap above and below a line
+    std::vector<Point> neighbors(const Line& line) const {
+        std::vector<Point> out;
+        for (size_t i = 0; i < line.points.size(); i += 6) {
+            const Point p = line.points[i], d = direction(p);
+            const double away = gap * scale(p);
+            out.push_back({p.x - d.y * away, p.y + d.x * away});
+            out.push_back({p.x + d.y * away, p.y - d.x * away});
         }
+        return out;
+    }
+
+    // Adds lines next to the ones we have, until nothing fits.
+    void fill() {
+        for (; filled < lines.size(); ++filled)
+            for (const Point& p : filled < beside.size() ? beside[filled] : neighbors(lines[filled])) add_line(p);
     }
 };
 
@@ -329,8 +419,8 @@ inline ContourArt make_contour_art(const Image& img, int cols, const std::string
     return make_contour_art(tracer, words, white, variety, inks);
 }
 
-inline Image draw_picture(const ContourArt& art, double least_width = 2700) {
-    return draw_letters(art.w, art.h, std::max(2.0, least_width / art.w), art.letters);
+inline Image draw_picture(const ContourArt& art, double least_width = 2700, Bytes memory = {}) {
+    return draw_letters(art.w, art.h, std::max(2.0, least_width / art.w), art.letters, std::move(memory));
 }
 
 inline std::string draw_svg(const ContourArt& art) {
