@@ -2,6 +2,8 @@
 
 Turn images and videos into living pictures made of words. Built in C++.
 
+**[Try it with your camera](https://salem-alsaiari.github.io/Carmen-Figuratum/)**: see yourself as text, live, or open your own pictures and videos, and save the results. It all runs on your device, and nothing is uploaded.
+
 ## What it does
 
 - Turns PNG and JPG pictures into ASCII characters or your own words, in colour or plain white.
@@ -45,6 +47,17 @@ This builds the program, saves the result as `build/picture.png` (or `.svg` or `
 | `SPEED` | For videos: `veryfast`, `faster`, `fast`, `medium`, `slow`, `slower` or `veryslow`. Slower ones take longer to save. `slower` and `veryslow` make smaller files. | `veryfast` |
 
 More columns show more detail, and fewer columns make the words easier to read.
+
+## The camera page
+
+The page in `web/` runs the same C++ in the browser, as WebAssembly. GitHub builds and publishes it whenever `main` changes. To try it on your own computer you need [Emscripten](https://emscripten.org):
+
+```sh
+make wasm
+python -m http.server -d web
+```
+
+Then open http://localhost:8000. Cameras only work on `localhost` or with https.
 
 ## Limits
 
